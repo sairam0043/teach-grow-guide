@@ -108,7 +108,7 @@ const RegisterTutor = () => {
   const [googleMapsUrl, setGoogleMapsUrl] = useState("");
   const [googleMeetLink, setGoogleMeetLink] = useState("");
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
-  const [subjectRates, setSubjectRates] = useState<Record<string, number>>({});
+  const [subjectRates, setSubjectRates] = useState<Record<string, number | string>>({});
   const [otherSubjectText, setOtherSubjectText] = useState("");
   const [customSubjects, setCustomSubjects] = useState<{ subject: string; category: string; rate: number }[]>([]);
   const [newCustomName, setNewCustomName] = useState("");
@@ -376,7 +376,7 @@ const RegisterTutor = () => {
       classesTaught: JSON.stringify(selectedClasses),
       boardsTaught: JSON.stringify(selectedBoards),
       subjectRates: JSON.stringify(finalSubjectRates),
-      hourlyRate: finalSubjectRates[0]?.rate || 300,
+      hourlyRate: String(finalSubjectRates[0]?.rate || 300),
       bio,
       hearAboutUs,
       experience,

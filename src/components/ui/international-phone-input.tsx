@@ -12,6 +12,7 @@ import {
   COUNTRY_CODES,
   CountryCode,
   DEFAULT_COUNTRY,
+  findCountryByCode,
   findCountryByDialCode,
   parsePhoneString,
   validatePhoneInput
@@ -47,13 +48,21 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
   // Sync internal state if external value changes (e.g. form reset or prefill)
   useEffect(() => {
     if (value !== undefined) {
+      if (!value) {
+        if (nationalNumber) {
+          setNationalNumber("");
+        }
+        return;
+      }
       const p = parsePhoneString(value);
       // Only sync if different to avoid typing jitter
       const currentFull = dialCode === "+" ? `+${nationalNumber}` : `${dialCode} ${nationalNumber}`.trim();
       if (value.trim() !== currentFull.trim()) {
         setDialCode(p.dialCode);
         setNationalNumber(p.nationalNumber);
-        setCountry(p.country);
+        if (country.dialCode !== p.dialCode) {
+          setCountry(p.country);
+        }
       }
     }
   }, [value]);
@@ -64,8 +73,17 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
     setDialCode(newCountry.dialCode);
     setTouched(true);
 
-    const validation = validatePhoneInput(newCountry.dialCode, nationalNumber);
-    onChange(validation.fullPhone, validation.isValid);
+    const trimmedNumber = nationalNumber.slice(0, newCountry.maxLength);
+    if (trimmedNumber !== nationalNumber) {
+      setNationalNumber(trimmedNumber);
+    }
+
+    const validation = validatePhoneInput(newCountry.dialCode, trimmedNumber);
+    const fullPhone = trimmedNumber
+      ? (newCountry.dialCode === "+" ? `+${trimmedNumber}` : `${newCountry.dialCode} ${trimmedNumber}`)
+      : newCountry.dialCode;
+
+    onChange(fullPhone, validation.isValid);
   };
 
   const handleNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -82,7 +100,11 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
     setNationalNumber(trimmed);
 
     const validation = validatePhoneInput(dialCode, trimmed);
-    onChange(validation.fullPhone, validation.isValid);
+    const fullPhone = trimmed
+      ? (dialCode === "+" ? `+${trimmed}` : `${dialCode} ${trimmed}`)
+      : dialCode;
+
+    onChange(fullPhone, validation.isValid);
   };
 
   const validation = validatePhoneInput(dialCode, nationalNumber);

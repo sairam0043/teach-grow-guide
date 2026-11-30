@@ -144,7 +144,7 @@ const TutorProfile = () => {
       setIsSubmittingCancellation(false);
     }
   };
-  const [selectedPlan, setSelectedPlan] = useState<{ type: string, price: number, isPack?: boolean, sessionsCount?: number, subtitle?: string } | null>(null);
+  const [selectedPlan, setSelectedPlan] = useState<{ type: string, price: number, isPack?: boolean, sessionsCount?: number, subtitle?: string, isDemo?: boolean } | null>(null);
   const [otherEmails, setOtherEmails] = useState<string[]>(['']);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [availableSlotsForDate, setAvailableSlotsForDate] = useState<any[]>([]);
