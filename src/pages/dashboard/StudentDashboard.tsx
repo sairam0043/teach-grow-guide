@@ -136,6 +136,29 @@ const StudentDashboard = () => {
     return "upcoming";
   });
 
+  const navigateToTab = (tab: string) => {
+    setActiveTab(tab);
+    setTimeout(() => {
+      const trigger = document.querySelector(`[data-tab="${tab}"]`) as HTMLElement;
+      if (trigger) {
+        const tabsList = trigger.closest('[role="tablist"]') as HTMLElement;
+        if (tabsList) {
+          const listRect = tabsList.getBoundingClientRect();
+          const trigRect = trigger.getBoundingClientRect();
+          const targetLeft = Math.max(
+            0,
+            tabsList.scrollLeft + (trigRect.left - listRect.left) - (listRect.width / 2) + (trigRect.width / 2)
+          );
+          tabsList.scrollTo({ left: targetLeft, behavior: "smooth" });
+        }
+      }
+      const tabsElement = document.getElementById("student-tabs-container");
+      if (tabsElement) {
+        tabsElement.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 60);
+  };
+
   const [activeChatUserId, setActiveChatUserId] = useState<string | undefined>(() => {
     const saved = sessionStorage.getItem("active_chat_user_id");
     if (saved) {
@@ -582,7 +605,7 @@ const StudentDashboard = () => {
           ].map((stat, idx) => (
             <Card
               key={stat.label}
-              onClick={() => setActiveTab(stat.tab)}
+              onClick={() => navigateToTab(stat.tab)}
               className="border-none shadow-md hover:shadow-xl transition-all duration-300 cursor-pointer hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary hover:bg-secondary/10"
             >
               <CardContent className="flex items-center gap-4 p-5">
@@ -616,6 +639,7 @@ const StudentDashboard = () => {
           </CardContent>
         </Card>
 
+        <div id="student-tabs-container" className="scroll-mt-6">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-8">
           <TabsList className="bg-secondary/50 p-1 rounded-xl shadow-sm border mb-4 w-full overflow-x-auto whitespace-nowrap justify-start h-auto">
             <TabsTrigger value="upcoming" className="rounded-lg px-6 py-2.5 shrink-0">My Classes</TabsTrigger>
@@ -998,7 +1022,7 @@ const StudentDashboard = () => {
 
           <TabsContent value="batches">
             <StudentBatchDashboard
-              studentId={user?.id || user?._id || ""}
+              studentId={user?.id || ""}
               studentName={profileName || user?.full_name || "Student"}
               studentEmail={user?.email || ""}
               studentPhone={profilePhone || user?.phone || ""}
@@ -2041,6 +2065,7 @@ const StudentDashboard = () => {
             </Card>
           </TabsContent>
         </Tabs>
+        </div>
       </div>
 
       {/* Rating Dialog */}

@@ -8,17 +8,45 @@ const { generateMeetingLinkForBooking } = require('../utils/googleMeetService');
 const { rewardReferrerOnClassCompletion, refundWalletOnBookingCancel } = require('../utils/referralWalletHelper');
 const { SUPPORTED_CURRENCIES, convertInrToCurrency } = require('../utils/pricingService');
 
+const SMTP_HOST = process.env.SMTP_HOST || 'smtp-relay.sendinblue.com';
+const SMTP_PORT = Number(process.env.SMTP_PORT) || 587;
+const SMTP_USER = (process.env.SMTP_USER || '').trim();
+const SMTP_PASS = (process.env.SMTP_PASS || '').replace(/[\s\n\r]+/g, '').trim();
+
+const parseFromAddress = (fromStr) => {
+  if (!fromStr) return { name: 'Cuvasol Support', address: 'support@cuvasol.com' };
+  let clean = String(fromStr).trim();
+  while ((clean.startsWith('"') && clean.endsWith('"')) || (clean.startsWith("'") && clean.endsWith("'"))) {
+    clean = clean.slice(1, -1).trim();
+  }
+  const match = clean.match(/^(.*?)(?:<([^>]+)>)?$/);
+  if (match) {
+    const rawName = (match[1] || '').replace(/["']/g, '').trim();
+    const rawEmail = (match[2] || (rawName.includes('@') ? rawName : '')).trim();
+    if (rawEmail) {
+      return {
+        name: rawName && rawName !== rawEmail ? rawName : 'Cuvasol Support',
+        address: rawEmail
+      };
+    }
+  }
+  return { name: 'Cuvasol Support', address: clean && clean.includes('@') ? clean : 'support@cuvasol.com' };
+};
+
+const DEFAULT_SENDER = parseFromAddress(process.env.EMAIL_FROM);
+const ADMIN_NOTIFICATION_EMAIL = process.env.ADMIN_EMAIL || 'cuvasoltpl@gmail.com';
+
 const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST || 'smtp.ethereal.email',
-  port: process.env.SMTP_PORT ? Number(process.env.SMTP_PORT) : 587,
-  secure: process.env.SMTP_PORT == 465,
+  host: SMTP_HOST,
+  port: SMTP_PORT,
+  secure: SMTP_PORT === 465,
   auth: {
-    user: (process.env.SMTP_USER || 'dummy').trim(),
-    pass: (process.env.SMTP_PASS || 'dummy').replace(/[\s\n\r]+/g, '').trim(),
+    user: SMTP_USER,
+    pass: SMTP_PASS,
   },
-  connectionTimeout: 10000,
-  greetingTimeout: 10000,
-  socketTimeout: 15000,
+  connectionTimeout: 15000,
+  greetingTimeout: 15000,
+  socketTimeout: 20000,
 });
 
 const router = express.Router();
@@ -51,6 +79,96 @@ const getFrontendUrl = (req) => {
     }
   }
   return 'http://localhost:8080';
+};
+
+const resolveStudentEmail = async (booking) => {
+  if (!booking) return null;
+
+  // 1. Direct studentEmail field on booking
+  if (booking.studentEmail && typeof booking.studentEmail === 'string' && booking.studentEmail.includes('@')) {
+    return booking.studentEmail.trim().toLowerCase();
+  }
+
+  const studentId = booking.studentId ? String(booking.studentId).trim() : '';
+
+  // 2. Admin verification bookings
+  if (studentId === 'admin') {
+    return process.env.ADMIN_EMAIL || 'cuvasoltpl@gmail.com';
+  }
+
+  // 3. If studentId is formatted as an email
+  if (studentId.includes('@')) {
+    return studentId.toLowerCase();
+  }
+
+  // 4. Look up user by MongoDB ObjectId or custom id/email/googleId/phone
+  if (studentId) {
+    try {
+      if (/^[0-9a-fA-F]{24}$/.test(studentId)) {
+        const u = await User.findById(studentId).select('email').lean();
+        if (u && u.email) return u.email.trim().toLowerCase();
+      }
+      const u2 = await User.findOne({
+        $or: [
+          { email: studentId },
+          { id: studentId },
+          { googleId: studentId },
+          { phone: studentId }
+        ]
+      }).select('email').lean();
+      if (u2 && u2.email) return u2.email.trim().toLowerCase();
+    } catch (e) {
+      console.warn('[resolveStudentEmail] User lookup failed:', e.message);
+    }
+  }
+
+  // 5. Try studentName if it was an email or lookup by student name
+  if (booking.studentName && typeof booking.studentName === 'string') {
+    const sName = booking.studentName.trim();
+    if (sName.includes('@')) return sName.toLowerCase();
+    try {
+      const uByName = await User.findOne({
+        $or: [
+          { student_name: sName },
+          { full_name: sName }
+        ]
+      }).select('email').lean();
+      if (uByName && uByName.email) return uByName.email.trim().toLowerCase();
+    } catch (e) {}
+  }
+
+  return null;
+};
+
+const getBookingSessionLabels = (booking) => {
+  if (!booking) {
+    return { typeTitle: 'Class', sessionName: 'class session', isDemo: false };
+  }
+  const isVerification = booking.subject === 'Verification Demo Class' || booking.studentId === 'admin';
+  if (isVerification) {
+    return {
+      typeTitle: 'Verification Demo Class',
+      sessionName: 'Verification Demo Class',
+      isDemo: true,
+    };
+  }
+
+  const planType = (booking.planType || '').trim();
+  const isDemo = (!planType || planType.toLowerCase().includes('demo')) && booking.status !== 'enrolled' && !(booking.amountPaid > 0);
+
+  if (isDemo) {
+    return {
+      typeTitle: 'Demo Class',
+      sessionName: 'demo session',
+      isDemo: true,
+    };
+  }
+
+  return {
+    typeTitle: planType && !planType.toLowerCase().includes('demo') ? `${planType} Class` : 'Class',
+    sessionName: 'class session',
+    isDemo: false,
+  };
 };
 
 const parseTimingStringToDate = (timingStr) => {
@@ -464,7 +582,7 @@ router.post('/:id/slots', async (req, res) => {
 router.post('/:id/book', async (req, res) => {
   try {
     const tutorId = req.params.id;
-    const { timing, subject, studentId, studentName, utcTiming, topicToLearn } = req.body;
+    const { timing, subject, studentId, studentName, studentEmail: reqStudentEmail, utcTiming, topicToLearn } = req.body;
     
     if (!timing) return res.status(400).json({ message: 'Timing is required' });
     if (!subject) return res.status(400).json({ message: 'Subject is required' });
@@ -508,6 +626,12 @@ router.post('/:id/book', async (req, res) => {
        return res.status(400).json({ message: `You have already requested or booked a demo for ${subject} with this tutor.` });
     }
 
+    // Resolve student email
+    let studentEmail = (reqStudentEmail || '').trim().toLowerCase();
+    if (!studentEmail && studentId) {
+      studentEmail = (await resolveStudentEmail({ studentId, studentName })) || '';
+    }
+
     // Create a booking record
     const newBooking = new Booking({
       tutorId: tutor._id,
@@ -518,6 +642,7 @@ router.post('/:id/book', async (req, res) => {
       topicToLearn: (topicToLearn || '').trim(),
       studentId: studentId || "anonymous_student",
       studentName: studentName || "Anonymous",
+      studentEmail,
       status: 'pending'
     });
     newBooking.meetingLink = await generateMeetingLinkForBooking({
@@ -531,36 +656,98 @@ router.post('/:id/book', async (req, res) => {
     await newBooking.save();
     console.log(`[Booking] Demo session saved for student: ${studentName} with status: pending`);
     
-    // Notify Tutor
+    // Notify Tutor, Student, and Admin
     try {
       const tutorUser = await User.findById(tutor.userId);
+      const frontendUrl = getFrontendUrl(req);
+      
+      // 1. Notify Tutor
       if (tutorUser && tutorUser.email) {
         console.log(`[Booking] Attempting to notify tutor: ${tutorUser.email}`);
-        transporter.sendMail({
-          from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+        await transporter.sendMail({
+          from: DEFAULT_SENDER,
           to: tutorUser.email,
-          subject: 'New Demo Session Requested (Pending Approval)',
-          text: `Hello ${tutor.name},\n\nStudent ${studentName} has requested a demo session for ${subject} at ${timing}.\n\nTopics to cover:\n"${(topicToLearn || '').trim()}"\n\nPlease log in to your dashboard to Accept or Reject this request.\n\nBest regards,\nCuvasol Tutor Team`,
+          subject: `New Demo Session Requested: ${subject} with ${studentName}`,
+          text: `Hello ${tutor.name},\n\nStudent ${studentName} has requested a demo session for ${subject} at ${timing}.\n\nTopics to cover:\n"${(topicToLearn || '').trim()}"\n\nPlease log in to your dashboard to Accept or Reject this request:\n${frontendUrl}/dashboard/tutor\n\nBest regards,\nCuvasol Tutor Team`,
           html: `<h3>New Demo Session Requested</h3>
                  <p>Hello <b>${tutor.name}</b>,</p>
                  <p>Student <b>${studentName}</b> has requested a demo session for <b>${subject}</b> at <b>${timing}</b>.</p>
                  <div style="background-color: #f3f4f6; padding: 12px; border-radius: 8px; margin: 14px 0; border-left: 4px solid #4f46e5;">
                    <strong style="color: #4f46e5; display: block; margin-bottom: 4px;">Topics Student Needs Explained:</strong>
-                   <p style="margin: 0; color: #1f2937; white-space: pre-wrap;">${(topicToLearn || '').trim()}</p>
+                   <p style="margin: 0; color: #1f2937; white-space: pre-wrap;">${(topicToLearn || '').trim() || 'General introduction'}</p>
                  </div>
-                 <p>Please log in to your <a href="${getFrontendUrl(req)}/dashboard/tutor">dashboard</a> to Accept or Reject this request.</p>
+                 <p>Please log in to your <a href="${frontendUrl}/dashboard/tutor">dashboard</a> to Accept or Reject this request.</p>
                  <p>Best regards,<br/>Cuvasol Tutor Team</p>`,
-        }).then(() => {
-          console.log(`[Booking] Tutor notification email sent to: ${tutorUser.email}`);
-        }).catch((mailError) => {
-          console.error('[Booking] Failed to send tutor notification:', mailError.message);
         });
+        console.log(`[Booking] Tutor notification email sent to: ${tutorUser.email}`);
       } else {
         console.warn(`[Booking] Could not find email for tutor user: ${tutor.userId}`);
       }
+
+      // 2. Notify Student
+      if (studentEmail) {
+        console.log(`[Booking] Attempting to notify student: ${studentEmail}`);
+        await transporter.sendMail({
+          from: DEFAULT_SENDER,
+          to: studentEmail,
+          subject: `Demo Class Requested: ${subject} with ${tutor.name}`,
+          text: `Hello ${studentName},\n\nYour request for a Free Demo Class in ${subject} with tutor ${tutor.name} has been received!\n\nRequested Timing: ${timing}\nStatus: Pending Tutor Approval\n\nYou will be notified by email once the tutor accepts your request.\n\nBest regards,\nCuvasol Tutor Team`,
+          html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                   <h2 style="color: #2563eb; text-align: center;">Demo Class Requested</h2>
+                   <p>Hello <strong>${studentName}</strong>,</p>
+                   <p>Your request for a <strong>Free Demo Class</strong> has been sent to tutor <strong>${tutor.name}</strong>.</p>
+                   <div style="background-color: #eff6ff; padding: 15px; border-radius: 6px; border: 1px solid #bfdbfe; margin: 20px 0;">
+                     <p style="margin: 0 0 8px 0;"><strong>Subject:</strong> ${subject}</p>
+                     <p style="margin: 0 0 8px 0;"><strong>Tutor:</strong> ${tutor.name}</p>
+                     <p style="margin: 0 0 8px 0;"><strong>Requested Timing:</strong> <span style="color: #2563eb; font-weight: bold;">${timing}</span></p>
+                     <p style="margin: 0;"><strong>Status:</strong> <span style="color: #d97706; font-weight: bold;">Pending Tutor Approval</span></p>
+                   </div>
+                   <p>We will notify you by email as soon as tutor ${tutor.name} confirms your session.</p>
+                   <p>You can also track your session status on your <a href="${frontendUrl}/dashboard/student" style="color: #2563eb; font-weight: bold;">Student Dashboard</a>.</p>
+                   <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                   <p style="font-size: 11px; color: #999; text-align: center;">Best regards,<br/><strong>Cuvasol Tutor Team</strong></p>
+                 </div>`
+        });
+        console.log(`[Booking] Student notification email sent to: ${studentEmail}`);
+      }
+
+      // 3. Notify Admin (cuvasoltpl@gmail.com)
+      if (ADMIN_NOTIFICATION_EMAIL) {
+        console.log(`[Booking] Attempting to notify admin: ${ADMIN_NOTIFICATION_EMAIL}`);
+        await transporter.sendMail({
+          from: DEFAULT_SENDER,
+          to: ADMIN_NOTIFICATION_EMAIL,
+          subject: `[Admin Alert] New Demo Class Booked: ${studentName} with ${tutor.name} (${subject})`,
+          text: `Hello Admin,\n\nA new Free Demo Class booking has been requested on the Cuvasol platform!\n\nBooking Details:\n- Student: ${studentName} (${studentEmail || 'N/A'})\n- Tutor: ${tutor.name} (${tutorUser?.email || 'N/A'})\n- Subject: ${subject}\n- Timing: ${timing}\n- Topics to Learn: ${(topicToLearn || '').trim() || 'General'}\n- Meeting Link: ${newBooking.meetingLink || 'N/A'}\n- Status: Pending Tutor Approval\n\nView platform bookings: ${frontendUrl}/dashboard/admin\n\nCuvasol Automated Alert`,
+          html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                   <h2 style="color: #7c3aed; text-align: center;">New Demo Class Booked</h2>
+                   <p>Hello <strong>Admin</strong>,</p>
+                   <p>A new <strong>Free Demo Class</strong> has been booked on the Cuvasol platform.</p>
+                   <div style="background-color: #f5f3ff; padding: 15px; border-radius: 6px; border: 1px solid #ddd6fe; margin: 20px 0;">
+                     <h4 style="margin: 0 0 10px 0; color: #6d28d9;">Booking Information:</h4>
+                     <ul style="line-height: 1.8; margin: 0; padding-left: 20px; color: #374151;">
+                       <li><strong>Student:</strong> ${studentName} (${studentEmail || 'N/A'})</li>
+                       <li><strong>Tutor:</strong> ${tutor.name} (${tutorUser?.email || 'N/A'})</li>
+                       <li><strong>Subject:</strong> ${subject}</li>
+                       <li><strong>Class Timing:</strong> <span style="color: #7c3aed; font-weight: bold;">${timing}</span></li>
+                       <li><strong>Topic to Learn:</strong> ${(topicToLearn || '').trim() || 'General'}</li>
+                       <li><strong>Status:</strong> <span style="color: #d97706; font-weight: bold;">Pending Tutor Approval</span></li>
+                     </ul>
+                   </div>
+                   <div style="text-align: center; margin: 25px 0;">
+                     <a href="${frontendUrl}/dashboard/admin" 
+                        style="background-color: #7c3aed; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                       Open Admin Dashboard
+                     </a>
+                   </div>
+                   <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                   <p style="font-size: 11px; color: #999; text-align: center;">Cuvasol Platform Automated Notification</p>
+                 </div>`
+        });
+        console.log(`[Booking] Admin notification email sent to: ${ADMIN_NOTIFICATION_EMAIL}`);
+      }
     } catch (mailError) {
-      console.error('[Booking] Failed to send tutor notification:', mailError.message);
-      // We don't fail the whole booking if email fails
+      console.error('[Booking] Failed to send booking notifications:', mailError.message);
     }
 
     res.status(200).json({ message: 'Session booked successfully', booking: newBooking });
@@ -615,8 +802,8 @@ router.post('/:id/book-verification-demo', async (req, res) => {
     try {
       const tutorUser = await User.findById(tutor.userId);
       if (tutorUser && tutorUser.email) {
-        transporter.sendMail({
-          from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+        await transporter.sendMail({
+          from: DEFAULT_SENDER,
           to: tutorUser.email,
           subject: 'Action Required: Verification Demo Class Requested',
           text: `Hello ${tutor.name},\n\nOur administrator has requested a verification demo class with you on ${timing}.\n\nPlease log in to your dashboard to Accept or Reject this request.\n\nBest regards,\nCuvasol Tutor Team`,
@@ -625,8 +812,6 @@ router.post('/:id/book-verification-demo', async (req, res) => {
                  <p>Our administrator has requested a verification demo class with you on <b>${timing}</b>.</p>
                  <p>Please log in to your <a href="${getFrontendUrl(req)}/dashboard/tutor">dashboard</a> to Accept or Reject this request.</p>
                  <p>Best regards,<br/>Cuvasol Tutor Team</p>`,
-        }).catch((mailError) => {
-          console.error('[Verification Booking] Failed to send email:', mailError.message);
         });
       }
     } catch (mailError) {
@@ -643,7 +828,7 @@ router.post('/:id/book-verification-demo', async (req, res) => {
 router.post('/:id/book-class', async (req, res) => {
   try {
     const tutorId = req.params.id;
-    const { timing, subject, studentId, studentName, planType, otherStudentsEmails, packDetails, sessions, utcTiming, useWallet, topicToLearn, currency: requestedCurrency } = req.body;
+    const { timing, subject, studentId, studentName, studentEmail: reqStudentEmail, planType, otherStudentsEmails, packDetails, sessions, utcTiming, useWallet, topicToLearn, currency: requestedCurrency } = req.body;
     
     if (!timing) return res.status(400).json({ message: 'Timing is required' });
     if (!subject) return res.status(400).json({ message: 'Subject is required' });
@@ -749,6 +934,11 @@ router.post('/:id/book-class', async (req, res) => {
       await studentUser.save();
     }
 
+    let studentEmail = (reqStudentEmail || '').trim().toLowerCase();
+    if (!studentEmail && studentId) {
+      studentEmail = (await resolveStudentEmail({ studentId, studentName })) || '';
+    }
+
     // Direct booking means they're immediately enrolled if 100% wallet paid, or pending_payment if partial/no wallet
     const newBooking = new Booking({
       tutorId: tutor._id,
@@ -759,6 +949,7 @@ router.post('/:id/book-class', async (req, res) => {
       topicToLearn: (topicToLearn || '').trim(),
       studentId: studentId || "anonymous_student",
       studentName: studentName || "Anonymous",
+      studentEmail,
       status: isGroup ? 'pending' : (fullyPaidByWallet ? 'enrolled' : 'pending_payment'),
       planType,
       currency: bookingCurrency,
@@ -818,7 +1009,7 @@ router.post('/:id/book-class', async (req, res) => {
         const approvalLink = `${frontendUrl}/approve-booking/${newBooking._id}?email=${encodeURIComponent(email)}`;
         try {
           await transporter.sendMail({
-            from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+            from: DEFAULT_SENDER,
             to: email,
             subject: 'Invitation to Join a Group Class',
             text: `You have been invited by ${studentName} to join a group class with ${tutor.name}. Please approve and pay your share: ${approvalLink}`,
@@ -838,7 +1029,7 @@ router.post('/:id/book-class', async (req, res) => {
         if (tutorUser && tutorUser.email) {
           console.log(`[Booking] Attempting to notify tutor of group booking: ${tutorUser.email}`);
           await transporter.sendMail({
-            from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+            from: DEFAULT_SENDER,
             to: tutorUser.email,
             subject: 'New Group Class Booking',
             text: `Hello ${tutor.name},\n\nA new group class has been initiated by ${studentName} for ${subject} at ${timing}.\n\nPlan: ${planType}\n\nYou can join the private video room once all members enroll: ${newBooking.meetingLink}\n\nBest regards,\nCuvasol Tutor Team`,
@@ -846,18 +1037,39 @@ router.post('/:id/book-class', async (req, res) => {
           });
           console.log(`[Booking] Tutor notification email sent to: ${tutorUser.email}`);
         }
+
+        // Notify Admin of group class booking
+        if (ADMIN_NOTIFICATION_EMAIL) {
+          await transporter.sendMail({
+            from: DEFAULT_SENDER,
+            to: ADMIN_NOTIFICATION_EMAIL,
+            subject: `[Admin Alert] New Group Class Initiated: ${studentName} with ${tutor.name} (${subject})`,
+            text: `Hello Admin,\n\nA new group class has been initiated on Cuvasol!\n\nDetails:\n- Student: ${studentName} (${studentEmail || 'N/A'})\n- Tutor: ${tutor.name}\n- Subject: ${subject}\n- Timing: ${timing}\n- Plan: ${planType}\n- Invited Emails: ${otherStudentsEmails.join(', ')}\n\nCuvasol Automated Alert`,
+            html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
+                     <h3 style="color: #7c3aed;">New Group Class Initiated</h3>
+                     <p>Student <strong>${studentName}</strong> has initiated a group class for <strong>${subject}</strong> with tutor <strong>${tutor.name}</strong>.</p>
+                     <ul>
+                       <li><strong>Timing:</strong> ${timing}</li>
+                       <li><strong>Plan:</strong> ${planType}</li>
+                       <li><strong>Invited Students:</strong> ${otherStudentsEmails.join(', ')}</li>
+                     </ul>
+                   </div>`
+          });
+        }
       } catch (mailError) {
-        console.error('[Booking] Failed to send tutor notification:', mailError.message);
+        console.error('[Booking] Failed to send group class notification:', mailError.message);
       }
     } else if (fullyPaidByWallet) {
-      // Notify Tutor & Student of successful 100% wallet enrollment
+      // Notify Tutor, Student & Admin of successful 100% wallet enrollment
       try {
         const tutorUser = await User.findById(tutor.userId);
+        const frontendUrl = getFrontendUrl(req);
+        const isGoogleMeet = newBooking.meetingLink && newBooking.meetingLink.includes('meet.google.com');
+        const meetBtnText = isGoogleMeet ? 'Join Google Meet' : 'Join Jitsi Video Room';
+
         if (tutorUser && tutorUser.email) {
-          const isGoogleMeet = newBooking.meetingLink && newBooking.meetingLink.includes('meet.google.com');
-          const meetBtnText = isGoogleMeet ? 'Join Google Meet' : 'Join Jitsi Video Room';
           await transporter.sendMail({
-            from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+            from: DEFAULT_SENDER,
             to: tutorUser.email,
             subject: 'New Course Enrollment Confirmed (Paid via Student Wallet)',
             text: `Hello ${tutor.name},\n\nStudent ${studentName} has enrolled in your class for ${subject} at ${timing} (paid via student credits).\n\nYou can join the private video room directly here: ${newBooking.meetingLink}\n\nBest regards,\nCuvasol Tutor Team`,
@@ -866,11 +1078,47 @@ router.post('/:id/book-class', async (req, res) => {
                    <p>Student <b>${studentName}</b> is officially enrolled in your course for <b>${subject}</b> at <b>${timing}</b>.</p>
                    <p>You can join the private video room directly by clicking the link below:</p>
                    <p><a href="${newBooking.meetingLink}" style="background-color: #059669; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">${meetBtnText}</a></p>
-                   <p>Or access your <a href="${getFrontendUrl(req)}/dashboard/tutor">dashboard</a> for details.</p>`,
+                   <p>Or access your <a href="${frontendUrl}/dashboard/tutor">dashboard</a> for details.</p>`,
+          });
+        }
+
+        if (studentEmail) {
+          await transporter.sendMail({
+            from: DEFAULT_SENDER,
+            to: studentEmail,
+            subject: `Class Enrollment Confirmed: ${subject} with ${tutor.name}`,
+            text: `Hello ${studentName},\n\nYou have successfully enrolled in ${subject} with tutor ${tutor.name} (paid via wallet credits).\n\nTiming: ${timing}\nJoin Link: ${newBooking.meetingLink || `${frontendUrl}/dashboard/student`}\n\nBest regards,\nCuvasol Tutor Team`,
+            html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
+                     <h2 style="color: #059669; text-align: center;">Enrollment Confirmed!</h2>
+                     <p>Hello <strong>${studentName}</strong>,</p>
+                     <p>You are officially enrolled in <strong>${subject}</strong> with tutor <strong>${tutor.name}</strong> (paid with student wallet credits).</p>
+                     <p><strong>Timing:</strong> ${timing}</p>
+                     <p><a href="${newBooking.meetingLink || `${frontendUrl}/dashboard/student`}" style="background-color: #059669; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">${meetBtnText}</a></p>
+                   </div>`
+          });
+        }
+
+        if (ADMIN_NOTIFICATION_EMAIL) {
+          await transporter.sendMail({
+            from: DEFAULT_SENDER,
+            to: ADMIN_NOTIFICATION_EMAIL,
+            subject: `[Admin Alert] Class Booking Confirmed via Wallet: ${studentName} with ${tutor.name} (₹${calculatedPrice})`,
+            text: `Hello Admin,\n\nA student has enrolled in a class using wallet credits!\n\nDetails:\n- Student: ${studentName} (${studentEmail || 'N/A'})\n- Tutor: ${tutor.name}\n- Subject: ${subject}\n- Timing: ${timing}\n- Plan: ${planType}\n- Amount: ₹${calculatedPrice}\n\nCuvasol Automated Alert`,
+            html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
+                     <h3 style="color: #059669;">Class Booking Paid via Wallet</h3>
+                     <p>Student <strong>${studentName}</strong> has enrolled in a class using wallet credits.</p>
+                     <ul>
+                       <li><strong>Tutor:</strong> ${tutor.name}</li>
+                       <li><strong>Subject:</strong> ${subject}</li>
+                       <li><strong>Timing:</strong> ${timing}</li>
+                       <li><strong>Plan:</strong> ${planType}</li>
+                       <li><strong>Amount:</strong> ₹${calculatedPrice}</li>
+                     </ul>
+                   </div>`
           });
         }
       } catch (mailError) {
-        console.error('[Booking] Failed to send tutor wallet enrollment notification:', mailError.message);
+        console.error('[Booking] Failed to send wallet enrollment notifications:', mailError.message);
       }
     }
 
@@ -914,7 +1162,7 @@ router.get('/:id/bookings/student/:studentId', async (req, res) => {
 // Update booking status
 router.put('/booking/:bookingId/status', async (req, res) => {
   try {
-    const { status, cancellationReason, cancelledBy, adminComment } = req.body;
+    const { status, cancellationReason, cancelledBy, adminComment, timing, newTiming, utcTiming } = req.body;
     if (!['pending', 'confirmed', 'cancelled', 'rejected', 'completed', 'enrolled'].includes(status)) {
        return res.status(400).json({ message: 'Invalid status' });
     }
@@ -923,6 +1171,14 @@ router.put('/booking/:bookingId/status', async (req, res) => {
     
     const oldStatus = booking.status;
     booking.status = status;
+
+    // Support updating timing directly when confirming/updating booking
+    if (timing || newTiming) {
+      booking.timing = (timing || newTiming).trim();
+    }
+    if (utcTiming) {
+      booking.utcTiming = new Date(utcTiming);
+    }
 
     // When confirmed, ensure booking uses tutor's personal Google Meet link if configured
     if (status === 'confirmed' && booking.subject !== 'Verification Demo Class') {
@@ -968,122 +1224,336 @@ router.put('/booking/:bookingId/status', async (req, res) => {
       await rewardReferrerOnClassCompletion(booking);
     }
 
-    const isDemo = !booking.planType || booking.planType === 'Free Demo Class';
+    const { typeTitle, sessionName, isDemo } = getBookingSessionLabels(booking);
+    const isVerificationDemo = booking.subject === 'Verification Demo Class' || booking.studentId === 'admin';
 
-    // Notify student on accept (confirmed) or reject (rejected)
+    // Notify on accept (confirmed) or reject (rejected)
     if (status === 'confirmed' || status === 'rejected') {
-      try {
-        const isValidObjectId = /^[0-9a-fA-F]{24}$/.test(booking.studentId);
-        const studentUser = isValidObjectId ? await User.findById(booking.studentId) : null;
-        
-        let recipientEmail = null;
-        if (studentUser && studentUser.email) {
-          recipientEmail = studentUser.email;
-        } else if (booking.studentId === 'admin') {
-          recipientEmail = process.env.ADMIN_EMAIL || 'admin@cuvasoltutor.com';
+      const frontendUrl = getFrontendUrl(req);
+      const isConfirmed = status === 'confirmed';
+
+      if (isVerificationDemo) {
+        // --- Dedicated Flow for Verification Demo Class (Admin <-> Tutor) ---
+        try {
+          const tutor = await Tutor.findById(booking.tutorId);
+          const tutorUser = tutor?.userId ? await User.findById(tutor.userId) : null;
+          const tutorEmail = tutorUser?.email || '';
+
+          if (isConfirmed) {
+            // 1. Notify Admin that tutor accepted the verification demo
+            if (ADMIN_NOTIFICATION_EMAIL) {
+              try {
+                console.log(`[Verification Booking] Sending verification demo acceptance alert to admin: ${ADMIN_NOTIFICATION_EMAIL}`);
+                await transporter.sendMail({
+                  from: DEFAULT_SENDER,
+                  to: ADMIN_NOTIFICATION_EMAIL,
+                  subject: `[Admin Alert] Verification Demo Accepted by Tutor: ${booking.tutorName}`,
+                  text: `Hello Admin,\n\nTutor ${booking.tutorName} has ACCEPTED your Verification Demo Class request!\n\nSession Details:\n- Tutor: ${booking.tutorName} (${tutorEmail || 'N/A'})\n- Phone: ${tutorUser?.phone || tutor?.phone || 'N/A'}\n- Scheduled Timing: ${booking.timing}\n- Meeting Link: ${booking.meetingLink || 'N/A'}\n- Status: Confirmed\n\nOpen Admin Dashboard: ${frontendUrl}/dashboard/admin\n\nCuvasol Platform Alert`,
+                  html: `
+                    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                      <div style="background-color: #7c3aed; color: white; padding: 16px; border-radius: 6px 6px 0 0; text-align: center;">
+                        <h2 style="margin: 0; font-size: 20px;">Verification Demo Accepted by Tutor</h2>
+                      </div>
+                      <div style="padding: 20px 10px;">
+                        <p>Hello <strong>Admin</strong>,</p>
+                        <p>Tutor <strong>${booking.tutorName}</strong> has just <strong>accepted & confirmed</strong> your Verification Demo Class request!</p>
+                        
+                        <div style="background-color: #f5f3ff; padding: 15px; border-radius: 6px; border: 1px solid #ddd6fe; margin: 15px 0;">
+                          <h4 style="margin-top: 0; color: #6d28d9;">Verification Session Details:</h4>
+                          <ul style="line-height: 1.8; margin-bottom: 0; padding-left: 20px;">
+                            <li><strong>Tutor:</strong> ${booking.tutorName} (${tutorEmail || 'N/A'})</li>
+                            <li><strong>Phone:</strong> ${tutorUser?.phone || tutor?.phone || 'N/A'}</li>
+                            <li><strong>Subject:</strong> Verification Demo Class</li>
+                            <li><strong>Scheduled Timing:</strong> ${booking.timing}</li>
+                            <li><strong>Meeting Link:</strong> <a href="${booking.meetingLink || '#'}" style="color: #7c3aed; font-weight: bold;">${booking.meetingLink || 'N/A'}</a></li>
+                            <li><strong>Status:</strong> <span style="color: #059669; font-weight: bold;">Accepted (Confirmed)</span></li>
+                          </ul>
+                        </div>
+
+                        <div style="text-align: center; margin: 25px 0;">
+                          <a href="${booking.meetingLink || `${frontendUrl}/dashboard/admin`}" 
+                             style="background-color: #7c3aed; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                            Join Verification Video Room
+                          </a>
+                        </div>
+
+                        <p style="text-align: center; font-size: 13px; color: #666;">
+                          You can manage tutor approvals in the <a href="${frontendUrl}/dashboard/admin" style="color: #7c3aed; font-weight: bold;">Admin Dashboard</a>.
+                        </p>
+
+                        <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                        <p style="font-size: 11px; color: #999; text-align: center;">
+                          Cuvasol Automated Platform Notification
+                        </p>
+                      </div>
+                    </div>
+                  `
+                });
+                console.log(`[Verification Booking] Admin verification demo acceptance alert sent to: ${ADMIN_NOTIFICATION_EMAIL}`);
+              } catch (adminErr) {
+                console.error('[Verification Booking] Failed to notify admin of verification demo acceptance:', adminErr.message);
+              }
+            }
+
+            // 2. Notify Tutor confirming their verification demo slot
+            if (tutorEmail) {
+              try {
+                await transporter.sendMail({
+                  from: DEFAULT_SENDER,
+                  to: tutorEmail,
+                  subject: `Verification Demo Confirmed: Scheduled for ${booking.timing}`,
+                  text: `Hello ${booking.tutorName},\n\nYour Verification Demo Class with the Cuvasol platform administrator is confirmed!\n\nScheduled Timing: ${booking.timing}\nMeeting Link: ${booking.meetingLink || 'N/A'}\n\nPlease be ready in the video room at the scheduled time.\n\nBest regards,\nCuvasol Tutor Team`,
+                  html: `
+                    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                      <div style="background-color: #059669; color: white; padding: 16px; border-radius: 6px 6px 0 0; text-align: center;">
+                        <h2 style="margin: 0; font-size: 20px;">Verification Demo Confirmed</h2>
+                      </div>
+                      <div style="padding: 20px 10px;">
+                        <p>Hello <strong>${booking.tutorName}</strong>,</p>
+                        <p>Your <strong>Verification Demo Class</strong> with the Cuvasol platform administrator is confirmed!</p>
+                        
+                        <div style="background-color: #f0fdf4; padding: 15px; border-radius: 6px; border: 1px solid #bbf7d0; margin: 15px 0;">
+                          <h4 style="margin-top: 0; color: #166534;">Session Details:</h4>
+                          <ul style="line-height: 1.8; margin-bottom: 0; padding-left: 20px;">
+                            <li><strong>Subject:</strong> Verification Demo Class</li>
+                            <li><strong>Scheduled Timing:</strong> ${booking.timing}</li>
+                            <li><strong>Meeting Link:</strong> <a href="${booking.meetingLink || '#'}" style="color: #059669; font-weight: bold;">${booking.meetingLink || 'N/A'}</a></li>
+                            <li><strong>Status:</strong> <span style="color: #059669; font-weight: bold;">Confirmed</span></li>
+                          </ul>
+                        </div>
+
+                        <div style="text-align: center; margin: 25px 0;">
+                          <a href="${booking.meetingLink}" 
+                             style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                            Join Verification Room
+                          </a>
+                        </div>
+
+                        <p style="font-size: 13px; color: #666;">
+                          Please be ready in the meeting room at the scheduled time with your teaching materials and credentials.
+                        </p>
+
+                        <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                        <p style="font-size: 11px; color: #999; text-align: center;">
+                          Best regards,<br/><strong>Cuvasol Tutor Team</strong>
+                        </p>
+                      </div>
+                    </div>
+                  `
+                });
+                console.log(`[Verification Booking] Tutor verification confirmation sent to: ${tutorEmail}`);
+              } catch (tutorErr) {
+                console.error('[Verification Booking] Failed to send tutor confirmation email:', tutorErr.message);
+              }
+            }
+          } else {
+            // Tutor rejected verification demo -> Notify Admin
+            if (ADMIN_NOTIFICATION_EMAIL) {
+              try {
+                await transporter.sendMail({
+                  from: DEFAULT_SENDER,
+                  to: ADMIN_NOTIFICATION_EMAIL,
+                  subject: `[Admin Alert] Verification Demo Declined by Tutor: ${booking.tutorName}`,
+                  text: `Hello Admin,\n\nTutor ${booking.tutorName} has DECLINED the Verification Demo Class requested for ${booking.timing}.\n${booking.cancellationReason ? `Reason: ${booking.cancellationReason}\n` : ''}\nOpen Admin Dashboard: ${frontendUrl}/dashboard/admin\n\nCuvasol Platform Alert`,
+                  html: `
+                    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                      <div style="background-color: #dc2626; color: white; padding: 16px; border-radius: 6px 6px 0 0; text-align: center;">
+                        <h2 style="margin: 0; font-size: 20px;">Verification Demo Declined by Tutor</h2>
+                      </div>
+                      <div style="padding: 20px 10px;">
+                        <p>Hello <strong>Admin</strong>,</p>
+                        <p>Tutor <strong>${booking.tutorName}</strong> has <strong>declined</strong> the Verification Demo Class requested for <strong>${booking.timing}</strong>.</p>
+                        
+                        ${booking.cancellationReason ? `
+                        <div style="padding: 12px; background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; color: #b91c1c; margin: 15px 0;">
+                          <strong>Reason for decline:</strong> ${booking.cancellationReason}
+                        </div>
+                        ` : ''}
+
+                        <div style="text-align: center; margin: 25px 0;">
+                          <a href="${frontendUrl}/dashboard/admin" 
+                             style="background-color: #3b82f6; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                            Open Admin Dashboard
+                          </a>
+                        </div>
+
+                        <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                        <p style="font-size: 11px; color: #999; text-align: center;">
+                          Cuvasol Automated Platform Notification
+                        </p>
+                      </div>
+                    </div>
+                  `
+                });
+                console.log(`[Verification Booking] Admin verification decline alert sent to: ${ADMIN_NOTIFICATION_EMAIL}`);
+              } catch (adminErr) {
+                console.error('[Verification Booking] Failed to notify admin of decline:', adminErr.message);
+              }
+            }
+          }
+        } catch (verifErr) {
+          console.error('[Verification Booking] Error processing verification status notification:', verifErr.message);
         }
+      } else {
+        // --- Standard Flow for Student Classes and Demos ---
+        try {
+          const recipientEmail = await resolveStudentEmail(booking);
+          console.log(`[Booking] Status update to "${status}" for student: ${recipientEmail || 'none'}`);
 
-        if (recipientEmail) {
-          const isConfirmed = status === 'confirmed';
-          const emailSubject = isConfirmed
-            ? `Demo Booking Accepted: ${booking.subject} with ${booking.tutorName}`
-            : `Demo Booking Declined: ${booking.subject} with ${booking.tutorName}`;
-            
-          const emailText = isConfirmed
-            ? `Hello ${booking.studentName},\n\nGood news! Your demo booking request with tutor ${booking.tutorName} for ${booking.subject} on ${booking.timing} has been ACCEPTED.\n\nYou can join the private video room directly here: ${booking.meetingLink}\n\nBest regards,\nCuvasol Tutor Team`
-            : `Hello ${booking.studentName},\n\nWe would like to inform you that your demo booking request with tutor ${booking.tutorName} for ${booking.subject} on ${booking.timing} was not accepted.\n\n${isDemo && booking.cancellationReason ? `Reason for decline: ${booking.cancellationReason}\n\n` : ''}Please log in to your dashboard to browse other tutors or available times.\n\nBest regards,\nCuvasol Tutor Team`;
+          if (recipientEmail) {
+            const emailSubject = isConfirmed
+              ? `${typeTitle} Confirmed: ${booking.subject} with ${booking.tutorName}`
+              : `${typeTitle} Declined: ${booking.subject} with ${booking.tutorName}`;
+              
+            const emailText = isConfirmed
+              ? `Hello ${booking.studentName},\n\nGood news! Your ${sessionName} request with tutor ${booking.tutorName} for ${booking.subject} on ${booking.timing} has been ACCEPTED.\n\nYou can join the private video room directly here: ${booking.meetingLink}\n\nBest regards,\nCuvasol Tutor Team`
+              : `Hello ${booking.studentName},\n\nWe would like to inform you that your ${sessionName} request with tutor ${booking.tutorName} for ${booking.subject} on ${booking.timing} was not accepted.\n\n${isDemo && booking.cancellationReason ? `Reason for decline: ${booking.cancellationReason}\n\n` : ''}Please log in to your dashboard to browse other tutors or available times.\n\nBest regards,\nCuvasol Tutor Team`;
 
-          const emailHtml = isConfirmed
-            ? `
-              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                <h2 style="color: #059669; text-align: center;">Demo Booking Accepted!</h2>
-                <p>Hello <strong>${booking.studentName}</strong>,</p>
-                <p>Good news! Your demo booking request with tutor <strong>${booking.tutorName}</strong> has been <strong>accepted</strong>.</p>
-                
-                <div style="background-color: #f0fdfa; padding: 15px; border-radius: 6px; border: 1px solid #ccfbf1; margin: 20px 0;">
-                  <h4 style="margin-top: 0; color: #0f766e;">Session Details:</h4>
-                  <ul style="line-height: 1.6; margin-bottom: 0; padding-left: 20px;">
-                    <li><strong>Subject:</strong> ${booking.subject}</li>
-                    <li><strong>Timing:</strong> ${booking.timing}</li>
-                  </ul>
+            const emailHtml = isConfirmed
+              ? `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                  <h2 style="color: #059669; text-align: center;">${typeTitle} Confirmed!</h2>
+                  <p>Hello <strong>${booking.studentName}</strong>,</p>
+                  <p>Good news! Your ${sessionName} request with tutor <strong>${booking.tutorName}</strong> has been <strong>accepted</strong>.</p>
+                  
+                  <div style="background-color: #f0fdfa; padding: 15px; border-radius: 6px; border: 1px solid #ccfbf1; margin: 20px 0;">
+                    <h4 style="margin-top: 0; color: #0f766e;">Session Details:</h4>
+                    <ul style="line-height: 1.6; margin-bottom: 0; padding-left: 20px;">
+                      <li><strong>Subject:</strong> ${booking.subject}</li>
+                      <li><strong>Class Type:</strong> ${typeTitle}</li>
+                      <li><strong>Timing:</strong> ${booking.timing}</li>
+                    </ul>
+                  </div>
+
+                  <div style="text-align: center; margin: 25px 0;">
+                    <a href="${booking.meetingLink}" 
+                       style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                      ${booking.meetingLink && booking.meetingLink.includes('meet.google.com') ? 'Join Google Meet' : 'Join Video Room'}
+                    </a>
+                  </div>
+
+                  <p>If you have any questions or need support, please contact us at <a href="mailto:support@cuvasol.com">support@cuvasol.com</a>.</p>
+                  <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                  <p style="font-size: 11px; color: #999; text-align: center;">
+                    Best regards,<br/><strong>Cuvasol Tutor Team</strong>
+                  </p>
                 </div>
+              `
+              : `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                  <h2 style="color: #dc2626; text-align: center;">${typeTitle} Update</h2>
+                  <p>Hello <strong>${booking.studentName}</strong>,</p>
+                  <p>We regret to inform you that your ${sessionName} request with tutor <strong>${booking.tutorName}</strong> for <strong>${booking.subject}</strong> on <strong>${booking.timing}</strong> was not accepted at this time.</p>
+                  
+                  ${isDemo && booking.cancellationReason ? `
+                  <div style="padding: 12px; background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; color: #b91c1c; margin: 20px 0;">
+                    <strong>Reason for rejection:</strong> ${booking.cancellationReason}
+                  </div>
+                  ` : ''}
+                  
+                  <p>We encourage you to log in to your dashboard to view other qualified tutors or select alternative open slots.</p>
+                  
+                  <div style="text-align: center; margin: 25px 0;">
+                    <a href="${getFrontendUrl(req)}/login" 
+                       style="background-color: #3b82f6; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                      Find Other Tutors
+                    </a>
+                  </div>
 
-                <div style="text-align: center; margin: 25px 0;">
-                  <a href="${booking.meetingLink}" 
-                     style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
-                    ${booking.meetingLink && booking.meetingLink.includes('meet.google.com') ? 'Join Google Meet' : 'Join Video Room (Jitsi)'}
-                  </a>
+                  <p>If you have any questions or need support, please contact us at <a href="mailto:support@cuvasol.com">support@cuvasol.com</a>.</p>
+                  <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                  <p style="font-size: 11px; color: #999; text-align: center;">
+                    Best regards,<br/><strong>Cuvasol Tutor Team</strong>
+                  </p>
                 </div>
+              `;
 
-                <p>If you have any questions or need support, please contact us at <a href="mailto:support@cuvasol.com">support@cuvasol.com</a>.</p>
-                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
-                <p style="font-size: 11px; color: #999; text-align: center;">
-                  Best regards,<br/><strong>Cuvasol Tutor Team</strong>
-                </p>
-              </div>
-            `
-            : `
-              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                <h2 style="color: #dc2626; text-align: center;">Demo Booking Update</h2>
-                <p>Hello <strong>${booking.studentName}</strong>,</p>
-                <p>We regret to inform you that your demo booking request with tutor <strong>${booking.tutorName}</strong> for <strong>${booking.subject}</strong> on <strong>${booking.timing}</strong> was not accepted at this time.</p>
-                
-                ${isDemo && booking.cancellationReason ? `
-                <div style="padding: 12px; background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; color: #b91c1c; margin: 20px 0;">
-                  <strong>Reason for rejection:</strong> ${booking.cancellationReason}
-                </div>
-                ` : ''}
-                
-                <p>We encourage you to log in to your dashboard to view other qualified tutors or select alternative open slots.</p>
-                
-                <div style="text-align: center; margin: 25px 0;">
-                  <a href="${getFrontendUrl(req)}/login" 
-                     style="background-color: #3b82f6; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
-                    Find Other Tutors
-                  </a>
-                </div>
-
-                <p>If you have any questions or need support, please contact us at <a href="mailto:support@cuvasol.com">support@cuvasol.com</a>.</p>
-                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
-                <p style="font-size: 11px; color: #999; text-align: center;">
-                  Best regards,<br/><strong>Cuvasol Tutor Team</strong>
-                </p>
-              </div>
-            `;
-
-          console.log(`[Booking] Sending status update email to: ${recipientEmail}`);
-          transporter.sendMail({
-            from: process.env.EMAIL_FROM || '"Cuvasol Classroom" <noreply@cuvasoltutor.com>',
-            to: recipientEmail,
-            subject: emailSubject,
-            text: emailText,
-            html: emailHtml
-          }).then(() => {
+            console.log(`[Booking] Sending status update email to: ${recipientEmail}`);
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
+              to: recipientEmail,
+              subject: emailSubject,
+              text: emailText,
+              html: emailHtml
+            });
             console.log(`[Booking] Status update email sent successfully.`);
-          }).catch((mailError) => {
-            console.error('[Booking] Failed to send student status update email:', mailError.message);
-          });
+          }
+        } catch (mailError) {
+          console.error('[Booking] Failed to send student status update email:', mailError.message);
         }
-      } catch (mailError) {
-        console.error('[Booking] Failed to send student status update email:', mailError.message);
+
+        // Notify Admin whenever a tutor accepts (confirms) a student demo class request
+        if (isConfirmed && isDemo && ADMIN_NOTIFICATION_EMAIL) {
+          try {
+            console.log(`[Booking] Sending demo confirmation alert to admin: ${ADMIN_NOTIFICATION_EMAIL}`);
+            const studentEmail = (await resolveStudentEmail(booking)) || booking.studentEmail || 'N/A';
+            const tutor = await Tutor.findById(booking.tutorId);
+            const tutorUser = tutor?.userId ? await User.findById(tutor.userId) : null;
+
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
+              to: ADMIN_NOTIFICATION_EMAIL,
+              subject: `[Admin Alert] Demo Class Accepted: ${booking.studentName} with ${booking.tutorName} (${booking.subject})`,
+              text: `Hello Admin,\n\nTutor ${booking.tutorName} has ACCEPTED & CONFIRMED the demo class with student ${booking.studentName}!\n\nBooking Details:\n- Student: ${booking.studentName} (${studentEmail})\n- Tutor: ${booking.tutorName} (${tutorUser?.email || 'N/A'})\n- Subject: ${booking.subject}\n- Timing: ${booking.timing}\n- Meeting Link: ${booking.meetingLink || 'N/A'}\n- Status: Confirmed by Tutor\n\nView bookings: ${frontendUrl}/dashboard/admin\n\nCuvasol Platform Alert`,
+              html: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                  <div style="background-color: #059669; color: white; padding: 16px; border-radius: 6px 6px 0 0; text-align: center;">
+                    <h2 style="margin: 0; font-size: 20px;">Demo Class Accepted by Tutor</h2>
+                  </div>
+                  <div style="padding: 20px 10px;">
+                    <p>Hello <strong>Admin</strong>,</p>
+                    <p>Tutor <strong>${booking.tutorName}</strong> has just <strong>accepted & confirmed</strong> a demo class request from student <strong>${booking.studentName}</strong>.</p>
+                    
+                    <div style="background-color: #f0fdf4; padding: 15px; border-radius: 6px; border: 1px solid #bbf7d0; margin: 15px 0;">
+                      <h4 style="margin-top: 0; color: #166534;">Demo Session Details:</h4>
+                      <ul style="line-height: 1.8; margin-bottom: 0; padding-left: 20px;">
+                        <li><strong>Student:</strong> ${booking.studentName} (${studentEmail})</li>
+                        <li><strong>Tutor:</strong> ${booking.tutorName} (${tutorUser?.email || 'N/A'})</li>
+                        <li><strong>Subject:</strong> ${booking.subject}</li>
+                        <li><strong>Timing:</strong> ${booking.timing}</li>
+                        <li><strong>Meeting Link:</strong> <a href="${booking.meetingLink || '#'}" style="color: #059669; font-weight: bold;">${booking.meetingLink || 'N/A'}</a></li>
+                        <li><strong>Status:</strong> <span style="color: #059669; font-weight: bold;">Accepted (Confirmed)</span></li>
+                      </ul>
+                    </div>
+
+                    <div style="text-align: center; margin: 25px 0;">
+                      <a href="${frontendUrl}/dashboard/admin" 
+                         style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                        Open Admin Dashboard
+                      </a>
+                    </div>
+
+                    <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                    <p style="font-size: 11px; color: #999; text-align: center;">
+                      Cuvasol Automated Platform Notification
+                    </p>
+                  </div>
+                </div>
+              `
+            });
+            console.log(`[Booking] Admin demo acceptance alert sent successfully to: ${ADMIN_NOTIFICATION_EMAIL}`);
+          } catch (adminErr) {
+            console.error('[Booking] Failed to notify admin of demo confirmation:', adminErr.message);
+          }
+        }
       }
     }
 
-    // Notify tutor on student cancellation (cancelled) for demo class
-    if (status === 'cancelled' && isDemo) {
+    // Notify tutor on student cancellation (cancelled)
+    if (status === 'cancelled') {
       try {
         const tutor = await Tutor.findById(booking.tutorId);
         if (tutor) {
           const tutorUser = await User.findById(tutor.userId);
           if (tutorUser && tutorUser.email) {
             console.log(`[Booking] Sending cancellation email to tutor: ${tutorUser.email}`);
-            const emailSubject = `Demo Booking Cancelled by Student: ${booking.subject}`;
-            const emailText = `Hello ${tutor.name},\n\nWe would like to inform you that the demo session booked by ${booking.studentName} for ${booking.subject} at ${booking.timing} has been CANCELLED.\n\nReason: ${booking.cancellationReason || 'No reason provided.'}\n\nBest regards,\nCuvasol Tutor Team`;
+            const emailSubject = `${typeTitle} Cancelled by Student: ${booking.subject}`;
+            const emailText = `Hello ${tutor.name},\n\nWe would like to inform you that the ${sessionName} booked by ${booking.studentName} for ${booking.subject} at ${booking.timing} has been CANCELLED.\n\nReason: ${booking.cancellationReason || 'No reason provided.'}\n\nBest regards,\nCuvasol Tutor Team`;
             const emailHtml = `
               <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                <h2 style="color: #dc2626; text-align: center;">Booking Cancelled by Student</h2>
+                <h2 style="color: #dc2626; text-align: center;">${typeTitle} Cancelled by Student</h2>
                 <p>Hello <strong>${tutor.name}</strong>,</p>
-                <p>We would like to inform you that the demo session booked by student <strong>${booking.studentName}</strong> for <strong>${booking.subject}</strong> at <strong>${booking.timing}</strong> has been <strong>cancelled</strong>.</p>
+                <p>We would like to inform you that the ${sessionName} booked by student <strong>${booking.studentName}</strong> for <strong>${booking.subject}</strong> at <strong>${booking.timing}</strong> has been <strong>cancelled</strong>.</p>
                 
                 <div style="padding: 12px; background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; color: #b91c1c; margin: 20px 0;">
                   <strong>Reason for cancellation:</strong> ${booking.cancellationReason || 'No reason provided.'}
@@ -1096,17 +1566,14 @@ router.put('/booking/:bookingId/status', async (req, res) => {
                 </p>
               </div>
             `;
-            transporter.sendMail({
-              from: process.env.EMAIL_FROM || '"Cuvasol Classroom" <noreply@cuvasoltutor.com>',
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
               to: tutorUser.email,
               subject: emailSubject,
               text: emailText,
               html: emailHtml
-            }).then(() => {
-              console.log(`[Booking] Cancellation email sent to tutor successfully.`);
-            }).catch((mailError) => {
-              console.error('[Booking] Failed to send tutor cancellation email:', mailError.message);
             });
+            console.log(`[Booking] Cancellation email sent to tutor successfully.`);
           }
         }
       } catch (mailError) {
@@ -1186,54 +1653,74 @@ router.post('/booking/:bookingId/reschedule-request', async (req, res) => {
       if (initiatorRole === 'Student') {
         // Notify Tutor
         if (tutorUser && tutorUser.email) {
-          transporter.sendMail({
-            from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
-            to: tutorUser.email,
-            subject: `Action Required: Reschedule Requested by ${booking.studentName}`,
-            text: `Hello ${tutor.name},\n\nStudent ${booking.studentName} has requested to reschedule their ${booking.subject} class from "${booking.timing}" to "${requestedTiming}".\n\nReason: ${reason || 'No reason specified.'}\n\nPlease log in to your dashboard to Accept or Decline this request:\n${frontendUrl}/dashboard/tutor\n\nBest regards,\nCuvasol Tutor Team`,
-            html: `
-              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                <h2 style="color: #2563eb; text-align: center;">Class Reschedule Requested</h2>
-                <p>Hello <strong>${tutor.name}</strong>,</p>
-                <p>Student <strong>${booking.studentName}</strong> has requested to reschedule their <strong>${booking.subject}</strong> session.</p>
-                <div style="background-color: #eff6ff; padding: 15px; border-radius: 6px; border: 1px solid #bfdbfe; margin: 20px 0;">
-                  <p style="margin: 0 0 8px 0;"><strong>Original Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${booking.timing}</span></p>
-                  <p style="margin: 0 0 8px 0;"><strong>Requested New Timing:</strong> <span style="color: #2563eb; font-weight: bold;">${requestedTiming}</span></p>
-                  <p style="margin: 0;"><strong>Reason:</strong> ${reason || 'No reason provided.'}</p>
+          try {
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
+              to: tutorUser.email,
+              subject: `Action Required: Reschedule Requested by ${booking.studentName}`,
+              text: `Hello ${tutor.name},\n\nStudent ${booking.studentName} has requested to reschedule their ${booking.subject} class from "${booking.timing}" to "${requestedTiming}".\n\nReason: ${reason || 'No reason specified.'}\n\nPlease log in to your dashboard to Accept or Decline this request:\n${frontendUrl}/dashboard/tutor\n\nBest regards,\nCuvasol Tutor Team`,
+              html: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                  <h2 style="color: #2563eb; text-align: center;">Class Reschedule Requested</h2>
+                  <p>Hello <strong>${tutor.name}</strong>,</p>
+                  <p>Student <strong>${booking.studentName}</strong> has requested to reschedule their <strong>${booking.subject}</strong> session.</p>
+                  <div style="background-color: #eff6ff; padding: 15px; border-radius: 6px; border: 1px solid #bfdbfe; margin: 20px 0;">
+                    <p style="margin: 0 0 8px 0;"><strong>Original Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${booking.timing}</span></p>
+                    <p style="margin: 0 0 8px 0;"><strong>Requested New Timing:</strong> <span style="color: #2563eb; font-weight: bold;">${requestedTiming}</span></p>
+                    <p style="margin: 0;"><strong>Reason:</strong> ${reason || 'No reason provided.'}</p>
+                  </div>
+                  <p>Please log in to your <a href="${frontendUrl}/dashboard/tutor" style="color: #2563eb; font-weight: bold;">Tutor Dashboard</a> to Accept or Decline this request.</p>
+                  <p>Best regards,<br/>Cuvasol Tutor Team</p>
                 </div>
-                <p>Please log in to your <a href="${frontendUrl}/dashboard/tutor" style="color: #2563eb; font-weight: bold;">Tutor Dashboard</a> to Accept or Decline this request.</p>
-                <p>Best regards,<br/>Cuvasol Tutor Team</p>
-              </div>
-            `
-          }).catch(err => console.error('[Reschedule Email] Error sending to tutor:', err.message));
+              `
+            });
+            console.log(`[Reschedule Email] Successfully sent reschedule request email to tutor: ${tutorUser.email}`);
+          } catch (tutorErr) {
+            console.error('[Reschedule Email] Error sending to tutor:', tutorErr.message);
+          }
         }
       } else {
-        // Notify Student
-        let studentEmail = studentUser?.email;
-        if (!studentEmail && booking.studentId === 'admin') {
-          studentEmail = process.env.ADMIN_EMAIL || 'admin@cuvasoltutor.com';
-        }
+        // Notify Student when Tutor proposes a new date & time
+        const studentEmail = await resolveStudentEmail(booking);
+        const { typeTitle, sessionName, isDemo } = getBookingSessionLabels(booking);
+        console.log(`[Reschedule Email] Tutor proposed convenient time ${requestedTiming}. Student email: ${studentEmail || 'not found'}`);
         if (studentEmail) {
-          transporter.sendMail({
-            from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
-            to: studentEmail,
-            subject: `Action Required: Reschedule Requested by Tutor ${booking.tutorName}`,
-            text: `Hello ${booking.studentName},\n\nTutor ${booking.tutorName} has requested to reschedule your ${booking.subject} class from "${booking.timing}" to "${requestedTiming}".\n\nReason: ${reason || 'No reason specified.'}\n\nPlease log in to your dashboard to Accept or Decline this request:\n${frontendUrl}/dashboard/student\n\nBest regards,\nCuvasol Tutor Team`,
-            html: `
-              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                <h2 style="color: #2563eb; text-align: center;">Class Reschedule Requested by Tutor</h2>
-                <p>Hello <strong>${booking.studentName}</strong>,</p>
-                <p>Tutor <strong>${booking.tutorName}</strong> has requested to reschedule your <strong>${booking.subject}</strong> session.</p>
-                <div style="background-color: #eff6ff; padding: 15px; border-radius: 6px; border: 1px solid #bfdbfe; margin: 20px 0;">
-                  <p style="margin: 0 0 8px 0;"><strong>Original Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${booking.timing}</span></p>
-                  <p style="margin: 0 0 8px 0;"><strong>Requested New Timing:</strong> <span style="color: #2563eb; font-weight: bold;">${requestedTiming}</span></p>
-                  <p style="margin: 0;"><strong>Reason:</strong> ${reason || 'No reason provided.'}</p>
+          try {
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
+              to: studentEmail,
+              subject: `Action Required: Tutor ${booking.tutorName} Proposed a New Time for Your ${booking.subject} ${typeTitle}`,
+              text: `Hello ${booking.studentName},\n\nTutor ${booking.tutorName} has proposed a new convenient time for your ${booking.subject} ${sessionName}.\n\nProposed New Timing: ${requestedTiming}\nOriginal Timing: ${booking.timing}\n${reason ? `Note from Tutor: ${reason}\n` : ''}\nPlease log in to your Student Dashboard to review and click OK to confirm this time:\n${frontendUrl}/dashboard/student\n\nBest regards,\nCuvasol Tutor Team`,
+              html: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                  <h2 style="color: #2563eb; text-align: center;">Tutor Proposed a New Time for Your ${typeTitle}</h2>
+                  <p>Hello <strong>${booking.studentName}</strong>,</p>
+                  <p>Tutor <strong>${booking.tutorName}</strong> has proposed a convenient new date & time for your <strong>${booking.subject}</strong> ${sessionName}.</p>
+                  <div style="background-color: #eff6ff; padding: 16px; border-radius: 8px; border: 1px solid #bfdbfe; margin: 20px 0;">
+                    <p style="margin: 0 0 8px 0;"><strong>Proposed New Timing:</strong> <span style="color: #1d4ed8; font-weight: bold; font-size: 16px;">${requestedTiming}</span></p>
+                    <p style="margin: 0 0 8px 0;"><strong>Original Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${booking.timing}</span></p>
+                    ${reason ? `<p style="margin: 0;"><strong>Note from Tutor:</strong> ${reason}</p>` : ''}
+                  </div>
+                  <div style="text-align: center; margin: 25px 0;">
+                    <a href="${frontendUrl}/dashboard/student" 
+                       style="background-color: #2563eb; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                      View & Confirm on Student Dashboard
+                    </a>
+                  </div>
+                  <p style="font-size: 13px; color: #6b7280;">Please log in to your student dashboard to review and click OK to confirm your ${sessionName} at this convenient time.</p>
+                  <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                  <p style="font-size: 11px; color: #999; text-align: center;">
+                    Best regards,<br/><strong>Cuvasol Tutor Team</strong>
+                  </p>
                 </div>
-                <p>Please log in to your <a href="${frontendUrl}/dashboard/student" style="color: #2563eb; font-weight: bold;">Student Dashboard</a> to Accept or Decline this request.</p>
-                <p>Best regards,<br/>Cuvasol Tutor Team</p>
-              </div>
-            `
-          }).catch(err => console.error('[Reschedule Email] Error sending to student:', err.message));
+              `
+            });
+            console.log(`[Reschedule Email] Successfully sent reschedule proposal email to student: ${studentEmail}`);
+          } catch (studentErr) {
+            console.error('[Reschedule Email] Error sending to student:', studentErr.message);
+          }
+        } else {
+          console.warn(`[Reschedule Email] Could not resolve student email for booking ${booking._id}`);
         }
       }
     } catch (mailErr) {
@@ -1269,11 +1756,7 @@ router.post('/booking/:bookingId/reschedule-confirm', async (req, res) => {
     const frontendUrl = getFrontendUrl(req);
     const tutor = await Tutor.findById(booking.tutorId);
     const tutorUser = tutor?.userId ? await User.findById(tutor.userId) : null;
-    const studentUser = /^[0-9a-fA-F]{24}$/.test(booking.studentId) ? await User.findById(booking.studentId) : null;
-    let studentEmail = studentUser?.email;
-    if (!studentEmail && booking.studentId === 'admin') {
-      studentEmail = process.env.ADMIN_EMAIL || 'admin@cuvasoltutor.com';
-    }
+    const studentEmail = await resolveStudentEmail(booking);
 
     if (action === 'approve') {
       // Re-verify schedule conflict
@@ -1293,56 +1776,144 @@ router.post('/booking/:bookingId/reschedule-confirm', async (req, res) => {
         booking.status = 'confirmed';
       }
 
-      await booking.save();
-      console.log(`[Reschedule] Booking ID ${booking._id} approved to ${requestedTiming}`);
+      // Sync tutor meeting link if not present or on confirmation
+      if (booking.subject !== 'Verification Demo Class' && (!booking.meetingLink || booking.meetingLink.includes('jitsi'))) {
+        try {
+          if (tutor && tutor.googleMeetLink && tutor.googleMeetLink.trim()) {
+            booking.meetingLink = tutor.googleMeetLink.trim();
+          }
+        } catch (mErr) {
+          console.warn('[Reschedule Confirm] Meet link sync warning:', mErr.message);
+        }
+      }
 
-      // Send confirmation emails
+      await booking.save();
+      console.log(`[Reschedule] Booking ID ${booking._id} approved to ${requestedTiming}. Status: ${booking.status}`);
+
+      // Send confirmation emails to BOTH student and tutor
       try {
-        if (requestedByRole === 'Student') {
-          // Send approval confirmation to Student
-          if (studentEmail) {
-            transporter.sendMail({
-              from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+        const { typeTitle, sessionName } = getBookingSessionLabels(booking);
+        console.log(`[Reschedule Confirm] Sending confirmation emails. Student: ${studentEmail || 'none'}, Tutor: ${tutorUser?.email || 'none'}, Type: ${typeTitle}`);
+
+        // 1. Notify Student
+        if (studentEmail) {
+          try {
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
               to: studentEmail,
-              subject: `Reschedule Confirmed: ${booking.subject} with ${booking.tutorName}`,
-              text: `Hello ${booking.studentName},\n\nGreat news! Tutor ${booking.tutorName} has APPROVED your reschedule request for ${booking.subject}.\n\nNew Class Timing: ${booking.timing}\nOriginal Timing: ${originalTiming}\nMeeting Room Link: ${booking.meetingLink || 'Available on your dashboard'}\n\nBest regards,\nCuvasol Tutor Team`,
+              subject: `${typeTitle} Confirmed: ${booking.subject} with ${booking.tutorName} at ${booking.timing}`,
+              text: `Hello ${booking.studentName},\n\nGreat news! Your ${booking.subject} ${sessionName} with tutor ${booking.tutorName} has been confirmed for the updated time:\n\nConfirmed Timing: ${booking.timing}\nOriginal Timing: ${originalTiming}\nJoin Link: ${booking.meetingLink || `${frontendUrl}/dashboard/student`}\n\nBest regards,\nCuvasol Tutor Team`,
               html: `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                  <h2 style="color: #059669; text-align: center;">Reschedule Request Approved!</h2>
+                  <h2 style="color: #059669; text-align: center;">${typeTitle} Confirmed!</h2>
                   <p>Hello <strong>${booking.studentName}</strong>,</p>
-                  <p>Great news! Tutor <strong>${booking.tutorName}</strong> has approved your reschedule request for <strong>${booking.subject}</strong>.</p>
+                  <p>Great news! Your <strong>${booking.subject}</strong> ${sessionName} with tutor <strong>${booking.tutorName}</strong> is confirmed for the updated date and time.</p>
                   <div style="background-color: #f0fdf4; padding: 15px; border-radius: 6px; border: 1px solid #bbf7d0; margin: 20px 0;">
-                    <p style="margin: 0 0 8px 0;"><strong>New Class Timing:</strong> <span style="color: #059669; font-weight: bold; font-size: 16px;">${booking.timing}</span></p>
+                    <p style="margin: 0 0 8px 0;"><strong>Confirmed Class Timing:</strong> <span style="color: #059669; font-weight: bold; font-size: 16px;">${booking.timing}</span></p>
                     <p style="margin: 0;"><strong>Previous Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${originalTiming}</span></p>
                   </div>
-                  <p>You can join your class at the new time directly from your <a href="${frontendUrl}/dashboard/student" style="color: #059669; font-weight: bold;">Student Dashboard</a>.</p>
-                  <p>Best regards,<br/>Cuvasol Tutor Team</p>
+                  <div style="text-align: center; margin: 25px 0;">
+                    <a href="${booking.meetingLink || `${frontendUrl}/dashboard/student`}" 
+                       style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                      ${booking.meetingLink && booking.meetingLink.includes('meet.google.com') ? 'Join Google Meet' : 'Join Video Class'}
+                    </a>
+                  </div>
+                  <p>You can also join directly or review your session details anytime from your <a href="${frontendUrl}/dashboard/student" style="color: #059669; font-weight: bold;">Student Dashboard</a>.</p>
+                  <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                  <p style="font-size: 11px; color: #999; text-align: center;">
+                    Best regards,<br/><strong>Cuvasol Tutor Team</strong>
+                  </p>
                 </div>
               `
-            }).catch(err => console.error('[Reschedule Email] Error notifying student:', err.message));
+            });
+            console.log(`[Reschedule Email] Student notification sent to: ${studentEmail}`);
+          } catch (err) {
+            console.error('[Reschedule Email] Error notifying student:', err.message);
           }
-        } else {
-          // Send approval confirmation to Tutor
-          if (tutorUser && tutorUser.email) {
-            transporter.sendMail({
-              from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+        }
+
+        // 2. Notify Tutor
+        if (tutorUser && tutorUser.email) {
+          try {
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
               to: tutorUser.email,
-              subject: `Reschedule Confirmed: ${booking.subject} with ${booking.studentName}`,
-              text: `Hello ${tutor.name},\n\nStudent ${booking.studentName} has APPROVED your reschedule request for ${booking.subject}.\n\nNew Class Timing: ${booking.timing}\nOriginal Timing: ${originalTiming}\n\nBest regards,\nCuvasol Tutor Team`,
+              subject: `${typeTitle} Confirmed: ${booking.subject} with ${booking.studentName} at ${booking.timing}`,
+              text: `Hello ${tutor.name},\n\nThe ${booking.subject} ${sessionName} with student ${booking.studentName} is confirmed for the updated time:\n\nConfirmed Timing: ${booking.timing}\nOriginal Timing: ${originalTiming}\nJoin Link: ${booking.meetingLink || `${frontendUrl}/dashboard/tutor`}\n\nBest regards,\nCuvasol Tutor Team`,
               html: `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                  <h2 style="color: #059669; text-align: center;">Reschedule Request Approved!</h2>
+                  <h2 style="color: #059669; text-align: center;">${typeTitle} Timing Confirmed</h2>
                   <p>Hello <strong>${tutor.name}</strong>,</p>
-                  <p>Student <strong>${booking.studentName}</strong> has accepted your reschedule request for <strong>${booking.subject}</strong>.</p>
+                  <p>The <strong>${booking.subject}</strong> ${sessionName} with student <strong>${booking.studentName}</strong> is confirmed for the updated time.</p>
                   <div style="background-color: #f0fdf4; padding: 15px; border-radius: 6px; border: 1px solid #bbf7d0; margin: 20px 0;">
-                    <p style="margin: 0 0 8px 0;"><strong>New Class Timing:</strong> <span style="color: #059669; font-weight: bold; font-size: 16px;">${booking.timing}</span></p>
+                    <p style="margin: 0 0 8px 0;"><strong>Confirmed Timing:</strong> <span style="color: #059669; font-weight: bold; font-size: 16px;">${booking.timing}</span></p>
                     <p style="margin: 0;"><strong>Previous Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${originalTiming}</span></p>
+                  </div>
+                  <div style="text-align: center; margin: 25px 0;">
+                    <a href="${booking.meetingLink || `${frontendUrl}/dashboard/tutor`}" 
+                       style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                      ${booking.meetingLink && booking.meetingLink.includes('meet.google.com') ? 'Join Google Meet' : 'Join Video Class'}
+                    </a>
                   </div>
                   <p>You can view your updated calendar on your <a href="${frontendUrl}/dashboard/tutor" style="color: #059669; font-weight: bold;">Tutor Dashboard</a>.</p>
-                  <p>Best regards,<br/>Cuvasol Tutor Team</p>
+                  <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+                  <p style="font-size: 11px; color: #999; text-align: center;">
+                    Best regards,<br/><strong>Cuvasol Tutor Team</strong>
+                  </p>
                 </div>
               `
-            }).catch(err => console.error('[Reschedule Email] Error notifying tutor:', err.message));
+            });
+            console.log(`[Reschedule Email] Tutor notification sent to: ${tutorUser.email}`);
+          } catch (err) {
+            console.error('[Reschedule Email] Error notifying tutor:', err.message);
+          }
+        }
+
+        // 3. If demo or verification demo reschedule is approved, notify Admin
+        const isRescheduleVerificationDemo = booking.subject === 'Verification Demo Class' || booking.studentId === 'admin';
+        const { isDemo: isRescheduleDemo } = getBookingSessionLabels(booking);
+        if (isRescheduleVerificationDemo && ADMIN_NOTIFICATION_EMAIL) {
+          try {
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
+              to: ADMIN_NOTIFICATION_EMAIL,
+              subject: `[Admin Alert] Verification Demo Reschedule Accepted: ${booking.tutorName}`,
+              text: `Hello Admin,\n\nThe Verification Demo Class reschedule with tutor ${booking.tutorName} has been ACCEPTED & CONFIRMED on Cuvasol!\n\nDetails:\n- Tutor: ${booking.tutorName} (${tutorUser?.email || 'N/A'})\n- Subject: Verification Demo Class\n- Confirmed Timing: ${booking.timing}\n- Previous Timing: ${originalTiming}\n- Meeting Link: ${booking.meetingLink || 'N/A'}\n\nCuvasol Platform Alert`,
+              html: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
+                  <h3 style="color: #7c3aed;">Verification Demo Reschedule Accepted</h3>
+                  <p>The Verification Demo Class reschedule with tutor <strong>${booking.tutorName}</strong> has been confirmed.</p>
+                  <p><strong>Confirmed Timing:</strong> ${booking.timing}</p>
+                  <p><strong>Previous Timing:</strong> ${originalTiming}</p>
+                  <p><strong>Meeting Link:</strong> <a href="${booking.meetingLink}">${booking.meetingLink}</a></p>
+                </div>
+              `
+            });
+            console.log(`[Reschedule Email] Admin verification demo reschedule alert sent to: ${ADMIN_NOTIFICATION_EMAIL}`);
+          } catch (admErr) {
+            console.error('[Reschedule Email] Error notifying admin of verification demo reschedule:', admErr.message);
+          }
+        } else if (isRescheduleDemo && ADMIN_NOTIFICATION_EMAIL) {
+          try {
+            await transporter.sendMail({
+              from: DEFAULT_SENDER,
+              to: ADMIN_NOTIFICATION_EMAIL,
+              subject: `[Admin Alert] Demo Class Reschedule Accepted: ${booking.studentName} with ${booking.tutorName}`,
+              text: `Hello Admin,\n\nA demo class reschedule has been ACCEPTED & CONFIRMED on Cuvasol!\n\nDetails:\n- Student: ${booking.studentName} (${studentEmail || 'N/A'})\n- Tutor: ${booking.tutorName} (${tutorUser?.email || 'N/A'})\n- Subject: ${booking.subject}\n- New Timing: ${booking.timing}\n- Previous Timing: ${originalTiming}\n- Meeting Link: ${booking.meetingLink || 'N/A'}\n\nCuvasol Platform Alert`,
+              html: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
+                  <h3 style="color: #059669;">Demo Class Reschedule Accepted</h3>
+                  <p>The demo class reschedule between student <strong>${booking.studentName}</strong> and tutor <strong>${booking.tutorName}</strong> has been confirmed.</p>
+                  <p><strong>Subject:</strong> ${booking.subject}</p>
+                  <p><strong>New Timing:</strong> ${booking.timing}</p>
+                  <p><strong>Previous Timing:</strong> ${originalTiming}</p>
+                  <p><strong>Meeting Link:</strong> <a href="${booking.meetingLink}">${booking.meetingLink}</a></p>
+                </div>
+              `
+            });
+            console.log(`[Reschedule Email] Admin demo reschedule notification sent to: ${ADMIN_NOTIFICATION_EMAIL}`);
+          } catch (admErr) {
+            console.error('[Reschedule Email] Error notifying admin of demo reschedule:', admErr.message);
           }
         }
       } catch (mailErr) {
@@ -1361,47 +1932,57 @@ router.post('/booking/:bookingId/reschedule-confirm', async (req, res) => {
       try {
         if (requestedByRole === 'Student') {
           if (studentEmail) {
-            transporter.sendMail({
-              from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
-              to: studentEmail,
-              subject: `Reschedule Request Declined: ${booking.subject}`,
-              text: `Hello ${booking.studentName},\n\nTutor ${booking.tutorName} was unable to accept your reschedule request for ${requestedTiming}.\n${declinedReason ? `Reason: ${declinedReason}\n` : ''}\nYour class remains scheduled for the original timing: ${booking.timing}.\n\nBest regards,\nCuvasol Tutor Team`,
-              html: `
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                  <h2 style="color: #dc2626; text-align: center;">Reschedule Request Declined</h2>
-                  <p>Hello <strong>${booking.studentName}</strong>,</p>
-                  <p>Tutor <strong>${booking.tutorName}</strong> was unable to accept your reschedule request for <strong>${requestedTiming}</strong>.</p>
-                  ${declinedReason ? `<p><strong>Reason:</strong> ${declinedReason}</p>` : ''}
-                  <div style="background-color: #fef2f2; padding: 15px; border-radius: 6px; border: 1px solid #fecaca; margin: 20px 0;">
-                    <p style="margin: 0;"><strong>Active Class Timing:</strong> <span style="color: #dc2626; font-weight: bold;">${booking.timing}</span> (Unchanged)</p>
+            try {
+              await transporter.sendMail({
+                from: DEFAULT_SENDER,
+                to: studentEmail,
+                subject: `Reschedule Request Declined: ${booking.subject}`,
+                text: `Hello ${booking.studentName},\n\nTutor ${booking.tutorName} was unable to accept your reschedule request for ${requestedTiming}.\n${declinedReason ? `Reason: ${declinedReason}\n` : ''}\nYour class remains scheduled for the original timing: ${booking.timing}.\n\nBest regards,\nCuvasol Tutor Team`,
+                html: `
+                  <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                    <h2 style="color: #dc2626; text-align: center;">Reschedule Request Declined</h2>
+                    <p>Hello <strong>${booking.studentName}</strong>,</p>
+                    <p>Tutor <strong>${booking.tutorName}</strong> was unable to accept your reschedule request for <strong>${requestedTiming}</strong>.</p>
+                    ${declinedReason ? `<p><strong>Reason:</strong> ${declinedReason}</p>` : ''}
+                    <div style="background-color: #fef2f2; padding: 15px; border-radius: 6px; border: 1px solid #fecaca; margin: 20px 0;">
+                      <p style="margin: 0;"><strong>Active Class Timing:</strong> <span style="color: #dc2626; font-weight: bold;">${booking.timing}</span> (Unchanged)</p>
+                    </div>
+                    <p>Your session remains active at the original time. Please visit your <a href="${frontendUrl}/dashboard/student">Student Dashboard</a> to manage or join.</p>
+                    <p>Best regards,<br/>Cuvasol Tutor Team</p>
                   </div>
-                  <p>Your session remains active at the original time. Please visit your <a href="${frontendUrl}/dashboard/student">Student Dashboard</a> to manage or join.</p>
-                  <p>Best regards,<br/>Cuvasol Tutor Team</p>
-                </div>
-              `
-            }).catch(err => console.error('[Reschedule Email] Error:', err.message));
+                `
+              });
+              console.log(`[Reschedule Email] Student decline notification sent to: ${studentEmail}`);
+            } catch (err) {
+              console.error('[Reschedule Email] Error:', err.message);
+            }
           }
         } else {
           if (tutorUser && tutorUser.email) {
-            transporter.sendMail({
-              from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
-              to: tutorUser.email,
-              subject: `Reschedule Request Declined by Student: ${booking.subject}`,
-              text: `Hello ${tutor.name},\n\nStudent ${booking.studentName} was unable to accept your reschedule request for ${requestedTiming}.\n${declinedReason ? `Reason: ${declinedReason}\n` : ''}\nThe class remains scheduled for the original timing: ${booking.timing}.\n\nBest regards,\nCuvasol Tutor Team`,
-              html: `
-                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-                  <h2 style="color: #dc2626; text-align: center;">Reschedule Request Declined</h2>
-                  <p>Hello <strong>${tutor.name}</strong>,</p>
-                  <p>Student <strong>${booking.studentName}</strong> was unable to accept your reschedule request for <strong>${requestedTiming}</strong>.</p>
-                  ${declinedReason ? `<p><strong>Reason:</strong> ${declinedReason}</p>` : ''}
-                  <div style="background-color: #fef2f2; padding: 15px; border-radius: 6px; border: 1px solid #fecaca; margin: 20px 0;">
-                    <p style="margin: 0;"><strong>Active Class Timing:</strong> <span style="color: #dc2626; font-weight: bold;">${booking.timing}</span> (Unchanged)</p>
+            try {
+              await transporter.sendMail({
+                from: DEFAULT_SENDER,
+                to: tutorUser.email,
+                subject: `Reschedule Request Declined by Student: ${booking.subject}`,
+                text: `Hello ${tutor.name},\n\nStudent ${booking.studentName} was unable to accept your reschedule request for ${requestedTiming}.\n${declinedReason ? `Reason: ${declinedReason}\n` : ''}\nThe class remains scheduled for the original timing: ${booking.timing}.\n\nBest regards,\nCuvasol Tutor Team`,
+                html: `
+                  <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                    <h2 style="color: #dc2626; text-align: center;">Reschedule Request Declined</h2>
+                    <p>Hello <strong>${tutor.name}</strong>,</p>
+                    <p>Student <strong>${booking.studentName}</strong> was unable to accept your reschedule request for <strong>${requestedTiming}</strong>.</p>
+                    ${declinedReason ? `<p><strong>Reason:</strong> ${declinedReason}</p>` : ''}
+                    <div style="background-color: #fef2f2; padding: 15px; border-radius: 6px; border: 1px solid #fecaca; margin: 20px 0;">
+                      <p style="margin: 0;"><strong>Active Class Timing:</strong> <span style="color: #dc2626; font-weight: bold;">${booking.timing}</span> (Unchanged)</p>
+                    </div>
+                    <p>The session remains active at the original time. Please visit your <a href="${frontendUrl}/dashboard/tutor">Tutor Dashboard</a>.</p>
+                    <p>Best regards,<br/>Cuvasol Tutor Team</p>
                   </div>
-                  <p>The session remains active at the original time. Please visit your <a href="${frontendUrl}/dashboard/tutor">Tutor Dashboard</a>.</p>
-                  <p>Best regards,<br/>Cuvasol Tutor Team</p>
-                </div>
-              `
-            }).catch(err => console.error('[Reschedule Email] Error:', err.message));
+                `
+              });
+              console.log(`[Reschedule Email] Tutor decline notification sent to: ${tutorUser.email}`);
+            } catch (err) {
+              console.error('[Reschedule Email] Error:', err.message);
+            }
           }
         }
       } catch (mailErr) {
@@ -1500,72 +2081,81 @@ router.post('/booking/:bookingId/admin-reschedule', async (req, res) => {
       const frontendUrl = getFrontendUrl(req);
       const tutor = await Tutor.findById(booking.tutorId);
       const tutorUser = tutor?.userId ? await User.findById(tutor.userId) : null;
-      const studentUser = /^[0-9a-fA-F]{24}$/.test(booking.studentId) ? await User.findById(booking.studentId) : null;
-      let studentEmail = studentUser?.email;
+      const studentEmail = await resolveStudentEmail(booking);
 
       if (tutorUser && tutorUser.email) {
-        transporter.sendMail({
-          from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
-          to: tutorUser.email,
-          subject: isVerificationDemo
-            ? `Verification Demo Class Rescheduled: ${requestedTiming}`
-            : `Class Rescheduled by Administrator: ${booking.subject}`,
-          text: isVerificationDemo
-            ? `Hello ${tutor.name},\n\nOur administrator has rescheduled your Verification Demo Class to ${requestedTiming} (Previous: ${oldTiming}).\n${reason ? `Notes: ${reason}\n` : ''}\nPlease log in to your dashboard to review and accept this session.\n\nBest regards,\nCuvasol Tutor Team`
-            : `Hello ${tutor.name},\n\nOur administrator has rescheduled the ${booking.subject} class with ${booking.studentName} to ${requestedTiming} (Previous: ${oldTiming}).\n${reason ? `Reason: ${reason}\n` : ''}\nBest regards,\nCuvasol Tutor Team`,
-          html: isVerificationDemo
-            ? `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-              <h2 style="color: #7c3aed; text-align: center;">Verification Demo Class Rescheduled</h2>
-              <p>Hello <strong>${tutor.name}</strong>,</p>
-              <p>Our administrator has rescheduled your <strong>Verification Demo Class</strong> session.</p>
-              <div style="background-color: #f5f3ff; padding: 15px; border-radius: 6px; border: 1px solid #ddd6fe; margin: 20px 0;">
-                <p style="margin: 0 0 8px 0;"><strong>New Class Timing:</strong> <span style="color: #7c3aed; font-weight: bold;">${requestedTiming}</span></p>
-                <p style="margin: 0 0 8px 0;"><strong>Previous Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${oldTiming}</span></p>
-                ${reason ? `<p style="margin: 0;"><strong>Notes:</strong> ${reason}</p>` : ''}
+        try {
+          await transporter.sendMail({
+            from: DEFAULT_SENDER,
+            to: tutorUser.email,
+            subject: isVerificationDemo
+              ? `Verification Demo Class Rescheduled: ${requestedTiming}`
+              : `Class Rescheduled by Administrator: ${booking.subject}`,
+            text: isVerificationDemo
+              ? `Hello ${tutor.name},\n\nOur administrator has rescheduled your Verification Demo Class to ${requestedTiming} (Previous: ${oldTiming}).\n${reason ? `Notes: ${reason}\n` : ''}\nPlease log in to your dashboard to review and accept this session.\n\nBest regards,\nCuvasol Tutor Team`
+              : `Hello ${tutor.name},\n\nOur administrator has rescheduled the ${booking.subject} class with ${booking.studentName} to ${requestedTiming} (Previous: ${oldTiming}).\n${reason ? `Reason: ${reason}\n` : ''}\nBest regards,\nCuvasol Tutor Team`,
+            html: isVerificationDemo
+              ? `
+              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                <h2 style="color: #7c3aed; text-align: center;">Verification Demo Class Rescheduled</h2>
+                <p>Hello <strong>${tutor.name}</strong>,</p>
+                <p>Our administrator has rescheduled your <strong>Verification Demo Class</strong> session.</p>
+                <div style="background-color: #f5f3ff; padding: 15px; border-radius: 6px; border: 1px solid #ddd6fe; margin: 20px 0;">
+                  <p style="margin: 0 0 8px 0;"><strong>New Class Timing:</strong> <span style="color: #7c3aed; font-weight: bold;">${requestedTiming}</span></p>
+                  <p style="margin: 0 0 8px 0;"><strong>Previous Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${oldTiming}</span></p>
+                  ${reason ? `<p style="margin: 0;"><strong>Notes:</strong> ${reason}</p>` : ''}
+                </div>
+                <p>Please visit your <a href="${frontendUrl}/dashboard/tutor" style="color: #7c3aed; font-weight: bold;">Tutor Dashboard</a> to review and accept this updated session time.</p>
+                <p>Best regards,<br/>Cuvasol Tutor Team</p>
               </div>
-              <p>Please visit your <a href="${frontendUrl}/dashboard/tutor" style="color: #7c3aed; font-weight: bold;">Tutor Dashboard</a> to review and accept this updated session time.</p>
-              <p>Best regards,<br/>Cuvasol Tutor Team</p>
-            </div>
+              `
+              : `
+              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                <h2 style="color: #7c3aed; text-align: center;">Class Rescheduled by Administrator</h2>
+                <p>Hello <strong>${tutor.name}</strong>,</p>
+                <p>Our platform administrator has rescheduled your <strong>${booking.subject}</strong> session with <strong>${booking.studentName}</strong>.</p>
+                <div style="background-color: #f5f3ff; padding: 15px; border-radius: 6px; border: 1px solid #ddd6fe; margin: 20px 0;">
+                  <p style="margin: 0 0 8px 0;"><strong>New Class Timing:</strong> <span style="color: #7c3aed; font-weight: bold;">${requestedTiming}</span></p>
+                  <p style="margin: 0 0 8px 0;"><strong>Previous Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${oldTiming}</span></p>
+                  ${reason ? `<p style="margin: 0;"><strong>Notes:</strong> ${reason}</p>` : ''}
+                </div>
+                <p>Please visit your <a href="${frontendUrl}/dashboard/tutor" style="color: #7c3aed; font-weight: bold;">Tutor Dashboard</a> to view your updated schedule.</p>
+                <p>Best regards,<br/>Cuvasol Tutor Team</p>
+              </div>
             `
-            : `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-              <h2 style="color: #7c3aed; text-align: center;">Class Rescheduled by Administrator</h2>
-              <p>Hello <strong>${tutor.name}</strong>,</p>
-              <p>Our platform administrator has rescheduled your <strong>${booking.subject}</strong> session with <strong>${booking.studentName}</strong>.</p>
-              <div style="background-color: #f5f3ff; padding: 15px; border-radius: 6px; border: 1px solid #ddd6fe; margin: 20px 0;">
-                <p style="margin: 0 0 8px 0;"><strong>New Class Timing:</strong> <span style="color: #7c3aed; font-weight: bold;">${requestedTiming}</span></p>
-                <p style="margin: 0 0 8px 0;"><strong>Previous Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${oldTiming}</span></p>
-                ${reason ? `<p style="margin: 0;"><strong>Notes:</strong> ${reason}</p>` : ''}
-              </div>
-              <p>Please visit your <a href="${frontendUrl}/dashboard/tutor" style="color: #7c3aed; font-weight: bold;">Tutor Dashboard</a> to view your updated schedule.</p>
-              <p>Best regards,<br/>Cuvasol Tutor Team</p>
-            </div>
-          `
-        }).catch(err => console.error('[Admin Reschedule Email] Tutor error:', err.message));
+          });
+          console.log(`[Admin Reschedule Email] Tutor notification sent to: ${tutorUser.email}`);
+        } catch (err) {
+          console.error('[Admin Reschedule Email] Tutor error:', err.message);
+        }
       }
 
       if (studentEmail && !isVerificationDemo) {
-        transporter.sendMail({
-          from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
-          to: studentEmail,
-          subject: `Class Rescheduled by Administrator: ${booking.subject}`,
-          text: `Hello ${booking.studentName},\n\nOur administrator has rescheduled your ${booking.subject} class with tutor ${booking.tutorName} to ${requestedTiming} (Previous: ${oldTiming}).\n${reason ? `Reason: ${reason}\n` : ''}\nBest regards,\nCuvasol Tutor Team`,
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
-              <h2 style="color: #7c3aed; text-align: center;">Class Rescheduled by Administrator</h2>
-              <p>Hello <strong>${booking.studentName}</strong>,</p>
-              <p>Our platform administrator has rescheduled your <strong>${booking.subject}</strong> session with tutor <strong>${booking.tutorName}</strong>.</p>
-              <div style="background-color: #f5f3ff; padding: 15px; border-radius: 6px; border: 1px solid #ddd6fe; margin: 20px 0;">
-                <p style="margin: 0 0 8px 0;"><strong>New Class Timing:</strong> <span style="color: #7c3aed; font-weight: bold;">${requestedTiming}</span></p>
-                <p style="margin: 0 0 8px 0;"><strong>Previous Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${oldTiming}</span></p>
-                ${reason ? `<p style="margin: 0;"><strong>Notes:</strong> ${reason}</p>` : ''}
+        try {
+          await transporter.sendMail({
+            from: DEFAULT_SENDER,
+            to: studentEmail,
+            subject: `Class Rescheduled by Administrator: ${booking.subject}`,
+            text: `Hello ${booking.studentName},\n\nOur administrator has rescheduled your ${booking.subject} class with tutor ${booking.tutorName} to ${requestedTiming} (Previous: ${oldTiming}).\n${reason ? `Reason: ${reason}\n` : ''}\nBest regards,\nCuvasol Tutor Team`,
+            html: `
+              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px; background-color: #ffffff;">
+                <h2 style="color: #7c3aed; text-align: center;">Class Rescheduled by Administrator</h2>
+                <p>Hello <strong>${booking.studentName}</strong>,</p>
+                <p>Our platform administrator has rescheduled your <strong>${booking.subject}</strong> session with tutor <strong>${booking.tutorName}</strong>.</p>
+                <div style="background-color: #f5f3ff; padding: 15px; border-radius: 6px; border: 1px solid #ddd6fe; margin: 20px 0;">
+                  <p style="margin: 0 0 8px 0;"><strong>New Class Timing:</strong> <span style="color: #7c3aed; font-weight: bold;">${requestedTiming}</span></p>
+                  <p style="margin: 0 0 8px 0;"><strong>Previous Timing:</strong> <span style="text-decoration: line-through; color: #64748b;">${oldTiming}</span></p>
+                  ${reason ? `<p style="margin: 0;"><strong>Notes:</strong> ${reason}</p>` : ''}
+                </div>
+                <p>Please visit your <a href="${frontendUrl}/dashboard/student" style="color: #7c3aed; font-weight: bold;">Student Dashboard</a> to join at the new time.</p>
+                <p>Best regards,<br/>Cuvasol Tutor Team</p>
               </div>
-              <p>Please visit your <a href="${frontendUrl}/dashboard/student" style="color: #7c3aed; font-weight: bold;">Student Dashboard</a> to join at the new time.</p>
-              <p>Best regards,<br/>Cuvasol Tutor Team</p>
-            </div>
-          `
-        }).catch(err => console.error('[Admin Reschedule Email] Student error:', err.message));
+            `
+          });
+          console.log(`[Admin Reschedule Email] Student notification sent to: ${studentEmail}`);
+        } catch (err) {
+          console.error('[Admin Reschedule Email] Student error:', err.message);
+        }
       }
     } catch (mailErr) {
       console.error('[Admin Reschedule Email] Error:', mailErr.message);
@@ -1766,8 +2356,8 @@ router.put('/:id/admin', async (req, res) => {
     if (status === 'approved' && tutor.userId && tutor.userId.email) {
       try {
         console.log(`[Admin Approval] Attempting to notify tutor of approval: ${tutor.userId.email}`);
-        transporter.sendMail({
-          from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+        await transporter.sendMail({
+          from: DEFAULT_SENDER,
           to: tutor.userId.email,
           subject: 'Tutor Profile Approved!',
           text: `Hello ${tutor.name},\n\nCongratulations! Your tutor profile on Cuvasol Tutor has been approved by the administrator.\n\nYou can now log in to your dashboard to set your availability slots, manage bookings, and start teaching!\n\nAccess your onboarding guide: ${getFrontendUrl(req)}/tutor/welcome\n\nBest regards,\nCuvasol Tutor Team`,
@@ -1796,19 +2386,16 @@ router.put('/:id/admin', async (req, res) => {
               </p>
             </div>
           `
-        }).then(() => {
-          console.log(`[Admin Approval] Tutor approval email sent to: ${tutor.userId.email}`);
-        }).catch((mailError) => {
-          console.error('[Admin Approval] Failed to send tutor approval email:', mailError.message);
         });
+        console.log(`[Admin Approval] Tutor approval email sent to: ${tutor.userId.email}`);
       } catch (mailError) {
         console.error('[Admin Approval] Failed to send tutor approval email:', mailError.message);
       }
     } else if (status === 'rejected' && tutor.userId && tutor.userId.email) {
       try {
         console.log(`[Admin Rejection] Attempting to notify tutor of rejection: ${tutor.userId.email}`);
-        transporter.sendMail({
-          from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
+        await transporter.sendMail({
+          from: DEFAULT_SENDER,
           to: tutor.userId.email,
           subject: 'Tutor Profile Application Update',
           text: `Hello ${tutor.name},\n\nThank you for your interest in joining Cuvasol Tutor.\n\nUnfortunately, your tutor profile application has not been approved by the administrator at this time. Reason:\n${tutor.rejectionReason || 'Incomplete verification documents or profile guidelines'}\n\nYou can log in to your dashboard to update your profile details and re-submit them for review at any time.\n\nAccess your dashboard: ${getFrontendUrl(req)}/dashboard/tutor\n\nBest regards,\nCuvasol Tutor Team`,
@@ -1837,11 +2424,8 @@ router.put('/:id/admin', async (req, res) => {
               </p>
             </div>
           `
-        }).then(() => {
-          console.log(`[Admin Rejection] Tutor rejection email sent to: ${tutor.userId.email}`);
-        }).catch((mailError) => {
-          console.error('[Admin Rejection] Failed to send tutor rejection email:', mailError.message);
         });
+        console.log(`[Admin Rejection] Tutor rejection email sent to: ${tutor.userId.email}`);
       } catch (mailError) {
         console.error('[Admin Rejection] Failed to send tutor rejection email:', mailError.message);
       }
