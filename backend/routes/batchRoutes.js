@@ -10,6 +10,28 @@ const Tutor = require('../schemas/tutorSchema');
 const User = require('../schemas/userSchema');
 const { sendEmail } = require('../utils/emailService');
 
+const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const isValidWeeklySchedule = schedule => {
+  if (!Array.isArray(schedule) || schedule.length < 2) return false;
+
+  const uniqueSlots = new Set();
+  return schedule.every(slot => {
+    if (
+      !slot ||
+      !DAYS_OF_WEEK.includes(slot.dayOfWeek) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime)
+    ) {
+      return false;
+    }
+
+    const key = `${slot.dayOfWeek}-${slot.startTime}`;
+    if (uniqueSlots.has(key)) return false;
+    uniqueSlots.add(key);
+    return true;
+  });
+};
+
 // Razorpay configuration
 const isRazorpayConfigured = !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
 let razorpayInstance = null;
@@ -136,10 +158,9 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ message: 'Valid monthly subscription fee is required.' });
     }
 
-    // Schedule validation: exactly 2 classes per week total, 60 minutes each
-    if (!Array.isArray(schedule) || schedule.length !== 2) {
+    if (!isValidWeeklySchedule(schedule)) {
       return res.status(400).json({
-        message: 'A batch must have exactly 2 scheduled classes per week (e.g. Tuesday & Thursday 6:00 PM - 7:00 PM).'
+        message: 'A batch must have at least 2 unique scheduled classes per week with valid days and times.'
       });
     }
 
@@ -169,33 +190,32 @@ router.post('/', async (req, res) => {
       }
     }
 
-    // Generate initial 8 sessions for the month (2 sessions/week * 4 weeks)
+    // Generate four weeks of sessions for each weekly schedule slot.
     const generatedSessions = [];
     const baseDate = startDate ? new Date(startDate) : new Date();
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     
-    let sessionCount = 1;
-    for (let dayOffset = 0; dayOffset < 35 && sessionCount <= 8; dayOffset++) {
+    for (let dayOffset = 0; dayOffset < 28; dayOffset++) {
       const checkDate = new Date(baseDate);
       checkDate.setDate(baseDate.getDate() + dayOffset);
       const currentDayName = dayNames[checkDate.getDay()];
-      
-      const matchedSlot = schedule.find(s => s.dayOfWeek.toLowerCase() === currentDayName.toLowerCase());
-      if (matchedSlot) {
+
+      const matchedSlots = schedule.filter(slot => slot.dayOfWeek === currentDayName);
+      matchedSlots.forEach(matchedSlot => {
         const yyyy = checkDate.getFullYear();
         const mm = String(checkDate.getMonth() + 1).padStart(2, '0');
         const dd = String(checkDate.getDate()).padStart(2, '0');
         generatedSessions.push({
-          sessionNumber: sessionCount++,
+          sessionNumber: generatedSessions.length + 1,
           date: `${yyyy}-${mm}-${dd}`,
           dayOfWeek: matchedSlot.dayOfWeek,
           startTime: matchedSlot.startTime,
           endTime: matchedSlot.endTime,
-          topic: `Session ${sessionCount - 1} - ${subject}`,
+          topic: `Session ${generatedSessions.length + 1} - ${subject}`,
           meetingLink: req.body.meetingLink || meetingLink || '',
           status: 'scheduled'
         });
-      }
+      });
     }
 
     const newBatch = new Batch({
@@ -209,7 +229,7 @@ router.post('/', async (req, res) => {
       ...tutorData,
       minStudents: Math.max(1, Number(minStudents) || 3),
       maxStudents: Math.min(10, Math.max(3, Number(maxStudents) || 5)),
-      classesPerWeek: 2,
+      classesPerWeek: schedule.length,
       classDurationMinutes: 60,
       pricing: {
         monthlyFee: pricing.monthlyFee,
@@ -255,6 +275,12 @@ router.put('/:id', async (req, res) => {
       return res.status(404).json({ message: 'Batch not found' });
     }
 
+    if (req.body.schedule !== undefined && !isValidWeeklySchedule(req.body.schedule)) {
+      return res.status(400).json({
+        message: 'A batch must have at least 2 unique scheduled classes per week with valid days and times.'
+      });
+    }
+
     const allowedUpdates = [
       'title',
       'standard',
@@ -278,6 +304,9 @@ router.put('/:id', async (req, res) => {
         batch[field] = req.body[field];
       }
     });
+    if (req.body.schedule !== undefined) {
+      batch.classesPerWeek = req.body.schedule.length;
+    }
 
     // If tutorId changed, update tutor details
     if (req.body.tutorId !== undefined) {
@@ -394,7 +423,7 @@ router.post('/:id/assign-tutor', async (req, res) => {
             <p>You have been assigned as the tutor for the group batch: <strong>${batch.title}</strong>.</p>
             <p><strong>Standard:</strong> ${batch.standard} (${batch.board})</p>
             <p><strong>Subject:</strong> ${batch.subject}</p>
-            <p><strong>Schedule:</strong> 2 classes per week (60 minutes each):</p>
+            <p><strong>Schedule:</strong> ${batch.classesPerWeek} classes per week (60 minutes each):</p>
             <ul>
               ${batch.schedule.map(s => `<li>${s.dayOfWeek}: ${s.startTime} - ${s.endTime}</li>`).join('')}
             </ul>

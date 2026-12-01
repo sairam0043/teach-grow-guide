@@ -99,7 +99,7 @@ const batchSchema = new mongoose.Schema({
     currency: { type: String, default: 'INR' }
   },
 
-  // Schedule: exactly 2 classes per week, 60 minutes each
+  // Schedule: 2 or more weekly classes, 60 minutes each
   classesPerWeek: { type: Number, default: 2 },
   classDurationMinutes: { type: Number, default: 60 },
   schedule: [scheduleSlotSchema],

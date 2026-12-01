@@ -23,6 +23,7 @@ import { parsePhoneString, validatePhoneInput } from "@/constants/countryCodes";
 import { fetchTutorStats, updateTutorAvailability } from "@/redux/slices/dashboardSlice";
 import { updateUser } from "@/redux/slices/authSlice";
 import { RootState, AppDispatch } from "@/redux/store";
+import TutorBatchDashboard from "@/components/batches/TutorBatchDashboard";
 import { toast } from "@/components/ui/sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import API_URL from "@/config/api";
@@ -1283,6 +1284,10 @@ const TutorDashboard = () => {
           <TabsList className="bg-secondary/50 p-1 rounded-xl shadow-sm border mb-4 h-auto justify-start w-full overflow-x-auto whitespace-nowrap">
             <TabsTrigger value="demos" className="rounded-lg px-6 py-2.5 shrink-0">Demo Requests</TabsTrigger>
             <TabsTrigger value="schedule" className="rounded-lg px-6 py-2.5 shrink-0">Class Schedule</TabsTrigger>
+            <TabsTrigger value="batches" className="rounded-lg px-6 py-2.5 shrink-0 flex items-center gap-1.5 font-bold text-purple-700 dark:text-purple-300">
+              <Users className="h-4 w-4 text-purple-600" />
+              My Group Batches
+            </TabsTrigger>
             <TabsTrigger value="attendance" className="rounded-lg px-6 py-2.5 shrink-0 flex items-center gap-1.5">
               <UserCheck className="h-4 w-4 text-emerald-600" />
               Attendance
@@ -1846,6 +1851,13 @@ const TutorDashboard = () => {
                 )}
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="batches">
+            <TutorBatchDashboard
+              tutorId={tutorProfile?._id || tutorProfile?.id || ""}
+              tutorName={tutorProfile?.name || name || "Tutor"}
+            />
           </TabsContent>
 
           <TabsContent value="attendance">

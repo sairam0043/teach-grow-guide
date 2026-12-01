@@ -247,7 +247,7 @@ export const StudentBatchDashboard: React.FC<StudentBatchDashboardProps> = ({
                 My Enrolled Group Batches ({enrolledBatches.length})
               </CardTitle>
               <CardDescription>
-                Small group batches (3–5 students) with fixed 2 classes/week (60 minutes each).
+                Small group batches (3–5 students) with at least 2 scheduled classes/week (60 minutes each).
               </CardDescription>
             </div>
             <Button asChild size="sm" className="bg-purple-600 hover:bg-purple-700 text-white font-bold gap-1 shadow-sm">
@@ -263,7 +263,7 @@ export const StudentBatchDashboard: React.FC<StudentBatchDashboardProps> = ({
               <Users className="mx-auto h-12 w-12 opacity-30 text-purple-600" />
               <h4 className="text-base font-bold text-foreground">No Group Batches Enrolled Yet</h4>
               <p className="text-xs max-w-md mx-auto">
-                Join our premium small group batch classes (8th–12th standard) with 2 sessions per week, top verified educators, and affordable monthly plans.
+                Join our premium small group batch classes (8th–12th standard) with at least 2 scheduled sessions per week, top verified educators, and affordable monthly plans.
               </p>
               <Button asChild className="bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs">
                 <Link to="/batches">Explore Group Batches</Link>

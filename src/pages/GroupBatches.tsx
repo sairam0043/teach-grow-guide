@@ -278,7 +278,7 @@ export const GroupBatches = () => {
             Group Batch Classes for <span className="bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 bg-clip-text text-transparent">8th to 12th Standards</span>
           </h1>
           <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto leading-relaxed">
-            Collaborative, interactive classes with guaranteed small batches of 3–5 students. Exactly <strong>2 classes per week</strong> total, <strong>60 minutes each</strong>, led by verified top-tier educators on affordable monthly subscription plans.
+            Collaborative, interactive classes with guaranteed small batches of 3–5 students. At least <strong>2 classes per week</strong>, <strong>60 minutes each</strong>, scheduled to fit each batch and led by verified top-tier educators on affordable monthly subscription plans.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-6 pt-4 text-xs font-semibold text-muted-foreground">
@@ -286,7 +286,7 @@ export const GroupBatches = () => {
               <CheckCircle className="h-4 w-4 text-emerald-500" /> Max 5 Students / Batch
             </span>
             <span className="flex items-center gap-1.5 text-foreground">
-              <CheckCircle className="h-4 w-4 text-emerald-500" /> 2 Classes Weekly (60 Min Each)
+              <CheckCircle className="h-4 w-4 text-emerald-500" /> 2+ Classes Weekly (60 Min Each)
             </span>
             <span className="flex items-center gap-1.5 text-foreground">
               <CheckCircle className="h-4 w-4 text-emerald-500" /> Live Google Meet Interactive
@@ -448,11 +448,11 @@ export const GroupBatches = () => {
                       </div>
                     </div>
 
-                    {/* Schedule: 2 classes/week, 60 mins each */}
+                    {/* Weekly schedule */}
                     <div className="space-y-1.5 p-3 rounded-xl bg-purple-500/5 border border-purple-500/15">
                       <div className="flex justify-between items-center text-[11px]">
                         <span className="font-bold text-purple-700 dark:text-purple-300 flex items-center gap-1">
-                          <Calendar className="h-3.5 w-3.5" /> 2 Classes Weekly (60 Min Each)
+                          <Calendar className="h-3.5 w-3.5" /> {batch.schedule?.length || batch.classesPerWeek || 2} Classes Weekly (60 Min Each)
                         </span>
                         <span className="text-[10px] font-semibold text-muted-foreground">IST Time</span>
                       </div>

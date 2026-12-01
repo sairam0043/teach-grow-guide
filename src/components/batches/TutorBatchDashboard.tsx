@@ -181,7 +181,7 @@ export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
                 My Assigned Group Batches ({batches.length})
               </CardTitle>
               <CardDescription>
-                Lead small group interactive sessions (3–5 students, exactly 2 classes per week, 60 minutes each).
+                Lead small group interactive sessions (3–5 students) according to each batch's weekly schedule (60 minutes per class).
               </CardDescription>
             </div>
             <Button variant="outline" size="sm" onClick={fetchTutorBatches} className="gap-1 h-9">

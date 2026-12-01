@@ -60,6 +60,24 @@ interface ScheduleSlot {
   timezone?: string;
 }
 
+interface BatchFormData {
+  title: string;
+  standard: string;
+  board: string;
+  subject: string;
+  isAllSubjectPackage: boolean;
+  packageSubjectsText: string;
+  description: string;
+  tutorId: string;
+  monthlyFee: number;
+  discountedFee: number;
+  minStudents: number;
+  maxStudents: number;
+  meetingLink: string;
+  status: string;
+  schedule: ScheduleSlot[];
+}
+
 interface Batch {
   _id: string;
   title: string;
@@ -132,7 +150,7 @@ export const AdminBatchManager: React.FC = () => {
   const [editingBatchId, setEditingBatchId] = useState<string | null>(null);
   const [formSubmitting, setFormSubmitting] = useState<boolean>(false);
 
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<BatchFormData>({
     title: "",
     standard: "Class 10",
     board: "CBSE",
@@ -147,11 +165,10 @@ export const AdminBatchManager: React.FC = () => {
     maxStudents: 5,
     meetingLink: "",
     status: "published",
-    // 2 classes per week default (60 mins each)
-    slot1Day: "Tuesday",
-    slot1Time: "18:00",
-    slot2Day: "Thursday",
-    slot2Time: "18:00"
+    schedule: [
+      { dayOfWeek: "Tuesday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" },
+      { dayOfWeek: "Thursday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" }
+    ]
   });
 
   // Roster / Waitlist modal state
@@ -226,18 +243,22 @@ export const AdminBatchManager: React.FC = () => {
       maxStudents: 5,
       meetingLink: "",
       status: "published",
-      slot1Day: "Tuesday",
-      slot1Time: "18:00",
-      slot2Day: "Thursday",
-      slot2Time: "18:00"
+      schedule: [
+        { dayOfWeek: "Tuesday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" },
+        { dayOfWeek: "Thursday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" }
+      ]
     });
     setIsFormOpen(true);
   };
 
   const openEditModal = (batch: Batch) => {
     setEditingBatchId(batch._id);
-    const slot1 = batch.schedule?.[0] || { dayOfWeek: "Tuesday", startTime: "18:00" };
-    const slot2 = batch.schedule?.[1] || { dayOfWeek: "Thursday", startTime: "18:00" };
+    const schedule = batch.schedule?.length >= 2
+      ? batch.schedule
+      : [
+          { dayOfWeek: "Tuesday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" },
+          { dayOfWeek: "Thursday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" }
+        ];
 
     setFormData({
       title: batch.title,
@@ -254,10 +275,7 @@ export const AdminBatchManager: React.FC = () => {
       maxStudents: batch.maxStudents || 5,
       meetingLink: batch.meetingLink || "",
       status: batch.status || "published",
-      slot1Day: slot1.dayOfWeek,
-      slot1Time: slot1.startTime,
-      slot2Day: slot2.dayOfWeek,
-      slot2Time: slot2.startTime
+      schedule: schedule.map(slot => ({ ...slot }))
     });
     setIsFormOpen(true);
   };
@@ -268,25 +286,22 @@ export const AdminBatchManager: React.FC = () => {
       toast.error("Please enter a batch title");
       return;
     }
-    if (formData.slot1Day === formData.slot2Day && formData.slot1Time === formData.slot2Time) {
-      toast.error("Please choose two different class timing slots for the week.");
+    if (formData.schedule.length < 2) {
+      toast.error("Please schedule at least two classes per week.");
       return;
     }
 
-    const schedule = [
-      {
-        dayOfWeek: formData.slot1Day,
-        startTime: formData.slot1Time,
-        endTime: calculateEndTime(formData.slot1Time),
-        timezone: "Asia/Kolkata"
-      },
-      {
-        dayOfWeek: formData.slot2Day,
-        startTime: formData.slot2Time,
-        endTime: calculateEndTime(formData.slot2Time),
-        timezone: "Asia/Kolkata"
-      }
-    ];
+    const uniqueTimings = new Set(formData.schedule.map(slot => `${slot.dayOfWeek}-${slot.startTime}`));
+    if (uniqueTimings.size !== formData.schedule.length) {
+      toast.error("Please choose different timing slots for each weekly class.");
+      return;
+    }
+
+    const schedule = formData.schedule.map(slot => ({
+      ...slot,
+      endTime: calculateEndTime(slot.startTime),
+      timezone: "Asia/Kolkata"
+    }));
 
     const packageSubjects = formData.isAllSubjectPackage
       ? formData.packageSubjectsText.split(",").map(s => s.trim()).filter(Boolean)
@@ -528,7 +543,7 @@ export const AdminBatchManager: React.FC = () => {
             Group Batch Classes Management
           </h2>
           <p className="text-sm text-muted-foreground mt-1">
-            Create, publish, and control group batches (3–5 students, 8th–12th standard, 2 classes/week, 60 minutes each).
+            Create, publish, and control group batches (3–5 students, 8th–12th standard, 2 or more classes/week, 60 minutes each).
           </p>
         </div>
         <Button onClick={openCreateModal} className="bg-purple-600 hover:bg-purple-700 text-white shadow-md font-bold text-sm h-10 px-5 gap-2">
@@ -826,7 +841,7 @@ export const AdminBatchManager: React.FC = () => {
               {editingBatchId ? "Edit Group Batch" : "Create New Group Batch"}
             </DialogTitle>
             <DialogDescription>
-              Configurable small group classes (3–5 students, 8th–12th standard, exactly 2 classes/week, 60 minutes each).
+              Configure weekly class times for your group (at least 2 classes/week, 60 minutes each).
             </DialogDescription>
           </DialogHeader>
 
@@ -923,63 +938,88 @@ export const AdminBatchManager: React.FC = () => {
               )}
             </div>
 
-            {/* Timetable (Exactly 2 classes per week, 60 minutes each) */}
+            {/* Weekly timetable */}
             <div className="p-3.5 bg-purple-500/5 rounded-xl border border-purple-500/20 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-purple-700 dark:text-purple-300 flex items-center gap-1.5">
-                  <Calendar className="h-4 w-4" /> Weekly Timetable (2 Classes / Week • 60 Mins Each)
+                  <Calendar className="h-4 w-4" /> Weekly Timetable ({formData.schedule.length} Classes / Week • 60 Mins Each)
                 </span>
-                <Badge variant="outline" className="text-[10px] font-bold bg-purple-100 text-purple-800 border-purple-300">
-                  Fixed 2x 60-Min Classes
-                </Badge>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs gap-1"
+                  onClick={() => {
+                    const nextDay = DAYS_OF_WEEK.find(day => !formData.schedule.some(slot => slot.dayOfWeek === day)) || "Monday";
+                    setFormData({
+                      ...formData,
+                      schedule: [...formData.schedule, {
+                        dayOfWeek: nextDay,
+                        startTime: "18:00",
+                        endTime: "19:00",
+                        timezone: "Asia/Kolkata"
+                      }]
+                    });
+                  }}
+                >
+                  <PlusCircle className="h-3.5 w-3.5" /> Add Class
+                </Button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                {/* Slot 1 */}
-                <div className="p-2.5 bg-background rounded-lg border space-y-1.5">
-                  <Label className="text-[11px] font-bold text-muted-foreground uppercase">Class Session #1</Label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Select value={formData.slot1Day} onValueChange={v => setFormData({ ...formData, slot1Day: v })}>
-                      <SelectTrigger className="text-xs h-8">
-                        <SelectValue placeholder="Day" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {DAYS_OF_WEEK.map(d => <SelectItem key={d} value={d}>{d}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                    <Input
-                      type="time"
-                      value={formData.slot1Time}
-                      onChange={e => setFormData({ ...formData, slot1Time: e.target.value })}
-                      required
-                      className="text-xs h-8"
-                    />
+                {formData.schedule.map((slot, index) => (
+                  <div key={index} className="p-2.5 bg-background rounded-lg border space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-[11px] font-bold text-muted-foreground uppercase">Class Session #{index + 1}</Label>
+                      {formData.schedule.length > 2 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Remove class session ${index + 1}`}
+                          className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => setFormData({
+                            ...formData,
+                            schedule: formData.schedule.filter((_, slotIndex) => slotIndex !== index)
+                          })}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Select
+                        value={slot.dayOfWeek}
+                        onValueChange={dayOfWeek => setFormData({
+                          ...formData,
+                          schedule: formData.schedule.map((item, slotIndex) =>
+                            slotIndex === index ? { ...item, dayOfWeek } : item
+                          )
+                        })}
+                      >
+                        <SelectTrigger className="text-xs h-8">
+                          <SelectValue placeholder="Day" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {DAYS_OF_WEEK.map(day => <SelectItem key={day} value={day}>{day}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      <Input
+                        type="time"
+                        value={slot.startTime}
+                        onChange={e => setFormData({
+                          ...formData,
+                          schedule: formData.schedule.map((item, slotIndex) =>
+                            slotIndex === index ? { ...item, startTime: e.target.value } : item
+                          )
+                        })}
+                        required
+                        className="text-xs h-8"
+                      />
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">Ends: {calculateEndTime(slot.startTime)} (60 mins)</p>
                   </div>
-                  <p className="text-[10px] text-muted-foreground">Ends: {calculateEndTime(formData.slot1Time)} (60 mins)</p>
-                </div>
-
-                {/* Slot 2 */}
-                <div className="p-2.5 bg-background rounded-lg border space-y-1.5">
-                  <Label className="text-[11px] font-bold text-muted-foreground uppercase">Class Session #2</Label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Select value={formData.slot2Day} onValueChange={v => setFormData({ ...formData, slot2Day: v })}>
-                      <SelectTrigger className="text-xs h-8">
-                        <SelectValue placeholder="Day" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {DAYS_OF_WEEK.map(d => <SelectItem key={d} value={d}>{d}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                    <Input
-                      type="time"
-                      value={formData.slot2Time}
-                      onChange={e => setFormData({ ...formData, slot2Time: e.target.value })}
-                      required
-                      className="text-xs h-8"
-                    />
-                  </div>
-                  <p className="text-[10px] text-muted-foreground">Ends: {calculateEndTime(formData.slot2Time)} (60 mins)</p>
-                </div>
+                ))}
               </div>
             </div>
 
