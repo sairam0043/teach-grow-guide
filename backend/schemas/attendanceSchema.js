@@ -36,6 +36,16 @@ const attendanceSchema = new mongoose.Schema({
     ref: 'Booking',
     required: false 
   },
+  batchId: { 
+    type: mongoose.Schema.Types.ObjectId, 
+    ref: 'Batch',
+    required: false 
+  },
+  classType: { 
+    type: String, 
+    enum: ['individual', 'group_batch'], 
+    default: 'individual' 
+  },
   sessionIndex: { 
     type: Number, 
     default: -1 

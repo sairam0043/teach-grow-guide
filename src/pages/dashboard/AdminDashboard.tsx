@@ -1,6 +1,6 @@
-import { useEffect, useState, useRef, Fragment, useMemo } from "react";
+import { useCallback, useEffect, useState, useRef, Fragment, useMemo } from "react";
 import { Link } from "react-router-dom";
-import { Users, BookOpen, CreditCard, CheckCircle, XCircle, Clock, Shield, Star, DollarSign, Activity, Trash2, ChevronDown, ChevronUp, Calendar, History, Percent, Sparkles, MapPin, Video, MessageSquare, Globe, Search, FileText, GraduationCap, Award, Mail, Phone, Tag, Check, Landmark, ArrowUpRight, Trophy, Copy, SlidersHorizontal, Download, TrendingUp, UserCheck, Eye, Gift, Camera, Upload, Image, Loader2, ExternalLink, Languages, PlusCircle, Pencil } from "lucide-react";
+import { Users, BookOpen, CreditCard, CheckCircle, XCircle, Clock, Shield, Star, DollarSign, Activity, Trash2, ChevronDown, ChevronUp, Calendar, History, Percent, Sparkles, MapPin, Video, MessageSquare, Globe, Search, FileText, GraduationCap, Award, Mail, Phone, Tag, Check, Landmark, ArrowUpRight, Trophy, Copy, SlidersHorizontal, Download, TrendingUp, UserCheck, Eye, Gift, Camera, Upload, Image, Loader2, ExternalLink, Languages, PlusCircle, Pencil, Bell } from "lucide-react";
 import { PREFERRED_LANGUAGE_OPTIONS } from "@/constants/languages";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -29,11 +29,13 @@ import ChatPanel from "@/components/chat/ChatPanel";
 import AdminConversationViewer from "@/components/chat/AdminConversationViewer";
 import CustomServiceRequestsViewer from "@/components/admin/CustomServiceRequestsViewer";
 import AdminAvailabilityManager from "@/components/admin/AdminAvailabilityManager";
+import AdminBatchManager from "@/components/admin/AdminBatchManager";
 import { format, parse } from "date-fns";
 import { getTimeZoneAbbreviation, COMMON_TIMEZONES } from "@/utils/timezone";
 import { getMeetingHref } from "@/utils/meeting";
 import { RescheduleDialog } from "@/components/booking/RescheduleDialog";
 import { getSpellingSuggestion } from "@/utils/spellingSuggestion";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 const CLASS_TAUGHT_OPTIONS = [
   "Class 1 - 5 (Primary)",
@@ -108,6 +110,113 @@ type StudentAdminNote = {
   _id?: string;
   text: string;
   createdAt?: string;
+};
+
+type AdminNotification = {
+  key: string;
+  title: string;
+  description: string;
+  occurredAt: string;
+  tab: "students" | "bookings" | "custom-services";
+};
+
+type StudentNotificationSource = {
+  _id?: string;
+  id?: string;
+  createdAt?: string;
+  full_name?: string;
+  email?: string;
+};
+
+type BookingNotificationSource = {
+  _id?: string;
+  id?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  studentId?: string;
+  studentName?: string;
+  subject?: string;
+  planType?: string;
+  tutorName?: string;
+  timing?: string;
+};
+
+type ServiceRequestNotificationSource = {
+  _id?: string;
+  id?: string;
+  createdAt?: string;
+  name?: string;
+  category?: string;
+};
+
+const ADMIN_NOTIFICATION_SEEN_KEY = "admin_dashboard_seen_notifications";
+
+const buildAdminNotifications = (
+  students: StudentNotificationSource[],
+  bookings: BookingNotificationSource[],
+  serviceRequests: ServiceRequestNotificationSource[],
+): AdminNotification[] => {
+  const notifications: AdminNotification[] = [];
+
+  students.forEach((student) => {
+    const id = student._id || student.id;
+    const occurredAt = student.createdAt ? new Date(student.createdAt) : null;
+    if (!id || !occurredAt || Number.isNaN(occurredAt.getTime())) return;
+
+    notifications.push({
+      key: `student:${id}:${occurredAt.toISOString()}`,
+      title: "New student registration",
+      description: `${student.full_name || student.email || "A student"} registered for an account.`,
+      occurredAt: occurredAt.toISOString(),
+      tab: "students",
+    });
+  });
+
+  bookings.forEach((booking) => {
+    if (booking.subject === "Verification Demo Class" || booking.studentId === "admin") return;
+
+    const id = booking._id || booking.id;
+    const createdAt = booking.createdAt ? new Date(booking.createdAt) : null;
+    const updatedAt = booking.updatedAt ? new Date(booking.updatedAt) : createdAt;
+    if (!id || !updatedAt || Number.isNaN(updatedAt.getTime())) return;
+
+    const isDemo = !booking.planType || String(booking.planType).toLowerCase().includes("demo");
+    const bookingType = isDemo ? "demo booking" : "class slot booking";
+    const isUpdated = Boolean(createdAt && updatedAt.getTime() > createdAt.getTime());
+    const occurredAt = updatedAt.toISOString();
+    const detail = `${booking.studentName || "A student"} booked ${booking.subject || "a class"}${booking.tutorName ? ` with ${booking.tutorName}` : ""}${booking.timing ? ` for ${booking.timing}` : ""}.`;
+
+    notifications.push({
+      key: `booking:${id}:${occurredAt}`,
+      title: `${isUpdated ? "Updated" : "New"} ${bookingType}`,
+      description: detail,
+      occurredAt,
+      tab: "bookings",
+    });
+  });
+
+  serviceRequests.forEach((request) => {
+    const id = request._id || request.id;
+    const occurredAt = request.createdAt ? new Date(request.createdAt) : null;
+    if (!id || !occurredAt || Number.isNaN(occurredAt.getTime())) return;
+
+    notifications.push({
+      key: `service:${id}:${occurredAt.toISOString()}`,
+      title: "New custom service request",
+      description: `${request.name || "A user"} submitted a ${String(request.category || "custom service").toLowerCase()} request.`,
+      occurredAt: occurredAt.toISOString(),
+      tab: "custom-services",
+    });
+  });
+
+  return notifications
+    .sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime())
+    .slice(0, 50);
+};
+
+const formatNotificationDate = (date: string) => {
+  const parsedDate = new Date(date);
+  return Number.isNaN(parsedDate.getTime()) ? "Time unavailable" : format(parsedDate, "MMM d, yyyy 'at' h:mm a");
 };
 
 const AdminDashboard = () => {
@@ -238,6 +347,22 @@ const AdminDashboard = () => {
   });
 
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [notificationFetchError, setNotificationFetchError] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [seenNotificationKeys, setSeenNotificationKeys] = useState<string[] | null>(() => {
+    try {
+      const saved = localStorage.getItem(ADMIN_NOTIFICATION_SEEN_KEY);
+      if (!saved) return null;
+      const parsed: unknown = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === "string") : null;
+    } catch (error) {
+      console.error("Failed to load saved admin notifications:", error);
+      return null;
+    }
+  });
+  const seenNotificationKeysRef = useRef(seenNotificationKeys);
+  const notificationsOpenRef = useRef(false);
   const [selectedBookingForDetail, setSelectedBookingForDetail] = useState<any | null>(null);
   const [isBookingDetailDialogOpen, setIsBookingDetailDialogOpen] = useState(false);
   const [verificationDemoTiming, setVerificationDemoTiming] = useState("");
@@ -267,6 +392,88 @@ const AdminDashboard = () => {
   const [selectedReferrerForDetail, setSelectedReferrerForDetail] = useState<any | null>(null);
   const [isReferrerDetailDialogOpen, setIsReferrerDetailDialogOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  const saveSeenNotificationKeys = useCallback((keys: string[]) => {
+    const updatedKeys = Array.from(new Set([...(seenNotificationKeysRef.current || []), ...keys])).slice(-500);
+    seenNotificationKeysRef.current = updatedKeys;
+    setSeenNotificationKeys(updatedKeys);
+    try {
+      localStorage.setItem(ADMIN_NOTIFICATION_SEEN_KEY, JSON.stringify(updatedKeys));
+    } catch (error) {
+      console.error("Failed to save admin notification state:", error);
+    }
+  }, []);
+
+  const handleNotificationsOpenChange = (open: boolean) => {
+    notificationsOpenRef.current = open;
+    setIsNotificationsOpen(open);
+    if (open && seenNotificationKeysRef.current !== null) {
+      saveSeenNotificationKeys(notifications.map((notification) => notification.key));
+    }
+  };
+
+  const handleNotificationClick = (notification: AdminNotification) => {
+    setActiveTab(notification.tab);
+    setIsNotificationsOpen(false);
+    notificationsOpenRef.current = false;
+    saveSeenNotificationKeys(notifications.map((item) => item.key));
+  };
+
+  const unreadNotificationsCount = notifications.filter(
+    (notification) => !seenNotificationKeys?.includes(notification.key)
+  ).length;
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchNotifications = async () => {
+      if (document.hidden) return;
+
+      try {
+        const [studentsResponse, bookingsResponse, serviceRequestsResponse] = await Promise.all([
+          axios.get(`${API_URL}/dashboard/admin/students`, { headers: { "x-skip-network-alert": "true" } }),
+          axios.get(`${API_URL}/dashboard/admin/bookings`, { headers: { "x-skip-network-alert": "true" } }),
+          axios.get(`${API_URL}/custom-service`, { headers: { "x-skip-network-alert": "true" } }),
+        ]);
+
+        if (!Array.isArray(studentsResponse.data) || !Array.isArray(bookingsResponse.data)) {
+          throw new Error("Admin notification data was returned in an unexpected format.");
+        }
+
+        const serviceRequests = Array.isArray(serviceRequestsResponse.data?.requests)
+          ? serviceRequestsResponse.data.requests
+          : Array.isArray(serviceRequestsResponse.data)
+            ? serviceRequestsResponse.data
+            : null;
+        if (!serviceRequests) {
+          throw new Error("Custom service notifications were returned in an unexpected format.");
+        }
+
+        if (!isMounted) return;
+        const nextNotifications = buildAdminNotifications(
+          studentsResponse.data,
+          bookingsResponse.data,
+          serviceRequests,
+        );
+        setNotifications(nextNotifications);
+        setNotificationFetchError(false);
+
+        if (seenNotificationKeysRef.current === null || notificationsOpenRef.current) {
+          saveSeenNotificationKeys(nextNotifications.map((notification) => notification.key));
+        }
+      } catch (error) {
+        console.error("Failed to refresh admin notifications:", error);
+        if (isMounted) setNotificationFetchError(true);
+      }
+    };
+
+    void fetchNotifications();
+    const interval = setInterval(fetchNotifications, 30000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, [saveSeenNotificationKeys]);
 
   const fetchReferralsLeaderboard = async () => {
     try {
@@ -1222,6 +1429,66 @@ const AdminDashboard = () => {
             <p className="text-xs sm:text-base text-muted-foreground mt-1.5">Manage platform operations, verify tutor credentials, and track ledger analytics.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
+            <Popover open={isNotificationsOpen} onOpenChange={handleNotificationsOpenChange}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="relative h-9 w-9 shrink-0"
+                  aria-label={unreadNotificationsCount > 0 ? `Notifications, ${unreadNotificationsCount} unread` : "Notifications"}
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotificationsCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                      {unreadNotificationsCount > 99 ? "99+" : unreadNotificationsCount}
+                    </span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-[calc(100vw-2rem)] max-w-sm p-0">
+                <div className="border-b px-4 py-3">
+                  <h2 className="font-semibold text-foreground">Notifications</h2>
+                  <p className="text-xs text-muted-foreground">New registrations, bookings, and service requests</p>
+                </div>
+                {notificationFetchError && (
+                  <p role="status" className="border-b px-4 py-2 text-xs text-destructive">
+                    Could not refresh notifications. We will retry automatically.
+                  </p>
+                )}
+                <div className="max-h-[60vh] overflow-y-auto">
+                  {notifications.length === 0 ? (
+                    <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+                      No notifications yet.
+                    </p>
+                  ) : (
+                    notifications.map((notification) => {
+                      const isUnread = seenNotificationKeys !== null && !seenNotificationKeys.includes(notification.key);
+                      return (
+                        <button
+                          key={notification.key}
+                          type="button"
+                          onClick={() => handleNotificationClick(notification)}
+                          className={`flex w-full gap-3 border-b px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-secondary/60 ${isUnread ? "bg-primary/5" : ""}`}
+                        >
+                          <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${isUnread ? "bg-primary" : "bg-transparent"}`} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-medium text-foreground">{notification.title}</span>
+                            <span className="mt-0.5 block text-xs text-muted-foreground">{notification.description}</span>
+                            <time
+                              className="mt-1 block text-[11px] text-muted-foreground"
+                              dateTime={notification.occurredAt}
+                            >
+                              {formatNotificationDate(notification.occurredAt)}
+                            </time>
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
             <Button 
               asChild
               className="h-9 sm:h-10 text-xs sm:text-sm gap-1.5 sm:gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold transition-all duration-300 rounded-lg shadow-sm"
@@ -1329,6 +1596,10 @@ const AdminDashboard = () => {
             <TabsTrigger value="admin-availability" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm flex items-center gap-1.5">
               <Calendar className="h-4 w-4 text-blue-500" />
               Admin Availability & Meet Link
+            </TabsTrigger>
+            <TabsTrigger value="batches" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm flex items-center gap-1.5 font-bold text-purple-700 dark:text-purple-300">
+              <Users className="h-4 w-4 text-purple-600" />
+              Group Batches
             </TabsTrigger>
             <TabsTrigger value="tutors" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm">All Tutors</TabsTrigger>
             <TabsTrigger value="students" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm">Students</TabsTrigger>
@@ -2206,6 +2477,10 @@ const AdminDashboard = () => {
                 setAdminCompletionComment(demo.adminComment || "");
               }}
             />
+          </TabsContent>
+
+          <TabsContent value="batches">
+            <AdminBatchManager />
           </TabsContent>
 
           <TabsContent value="bookings">

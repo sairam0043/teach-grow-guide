@@ -14,6 +14,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import InternetConnectionAlert from "@/components/InternetConnectionAlert";
 import Index from "./pages/Index";
 import BrowseTutors from "./pages/BrowseTutors";
+import GroupBatches from "./pages/GroupBatches";
 import TutorProfile from "./pages/TutorProfile";
 import About from "./pages/About";
 import Contact from "./pages/Contact";
@@ -83,7 +84,7 @@ const App = () => {
       (response) => response,
       (error) => {
         const config = error?.config;
-        const isBackgroundOrSilent = 
+        const isBackgroundOrSilent =
           config?.headers?.['x-skip-network-alert'] === 'true' ||
           (typeof config?.url === 'string' && (
             config.url.includes('/messages/inbox') ||
@@ -151,19 +152,20 @@ const App = () => {
                 <Routes>
                   <Route path="/" element={<Index />} />
                   <Route path="/tutors" element={<BrowseTutors />} />
+                  <Route path="/batches" element={<GroupBatches />} />
                   <Route path="/tutors/:id" element={<TutorProfile />} />
                   <Route path="/about" element={<About />} />
                   <Route path="/contact" element={<Contact />} />
                   <Route path="/promo-video" element={<PromoVideoGenerator />} />
                   <Route path="/create-video" element={<PromoVideoGenerator />} />
                   <Route path="/ai-program" element={<Navigate to="/" replace />} />
-                  <Route 
-                    path="/ai-program/enroll" 
-                    element={<Navigate to="/" replace />} 
+                  <Route
+                    path="/ai-program/enroll"
+                    element={<Navigate to="/" replace />}
                   />
-                  <Route 
-                    path="/ai-program/take-assessment/:paymentId" 
-                    element={<Navigate to="/" replace />} 
+                  <Route
+                    path="/ai-program/take-assessment/:paymentId"
+                    element={<Navigate to="/" replace />}
                   />
                   <Route path="/terms" element={<Terms />} />
                   <Route path="/privacy" element={<Terms />} />

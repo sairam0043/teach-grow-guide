@@ -9,6 +9,7 @@ import CurrencyBanner from "@/components/navigation/CurrencyBanner";
 
 const navLinks = [
   { label: "Home", to: "/" },
+  { label: "Group Batches", to: "/batches" },
   { label: "Browse Tutors", to: "/tutors" },
   { label: "About", to: "/about" },
   { label: "Contact", to: "/contact" },
@@ -43,11 +44,10 @@ const Header = () => {
               <Link
                 key={link.to}
                 to={link.to}
-                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-secondary ${
-                  location.pathname === link.to
+                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-secondary ${location.pathname === link.to
                     ? "bg-secondary text-foreground"
                     : "text-muted-foreground"
-                }`}
+                  }`}
               >
                 {link.label}
               </Link>
@@ -97,11 +97,10 @@ const Header = () => {
                   key={link.to}
                   to={link.to}
                   onClick={() => setMobileOpen(false)}
-                  className={`rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-secondary ${
-                    location.pathname === link.to
+                  className={`rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-secondary ${location.pathname === link.to
                       ? "bg-secondary text-foreground"
                       : "text-muted-foreground"
-                  }`}
+                    }`}
                 >
                   {link.label}
                 </Link>
