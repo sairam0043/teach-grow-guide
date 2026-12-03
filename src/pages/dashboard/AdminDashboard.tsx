@@ -95,7 +95,7 @@ const STUDENT_CLASS_OPTIONS = [
   "Other"
 ];
 
-const STUDENT_BOARD_OPTIONS = ["IB", "ISC", "ICSE", "CBSE", "State", "Not Applicable"];
+const STUDENT_BOARD_OPTIONS = ["IB", "ISC", "ICSE", "CBSE", "IGCSE", "State", "Not Applicable"];
 
 const STUDENT_HEARD_ABOUT_US_OPTIONS = [
   "Google Search",

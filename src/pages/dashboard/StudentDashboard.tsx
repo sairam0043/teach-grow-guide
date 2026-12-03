@@ -39,7 +39,7 @@ const STANDARD_CLASSES = [
   "Class 11", "Class 12", "College / University"
 ];
 
-const STUDENT_BOARD_OPTIONS = ["IB", "ISC", "ICSE", "CBSE", "State", "Not Applicable"];
+const STUDENT_BOARD_OPTIONS = ["IB", "ISC", "ICSE", "CBSE", "IGCSE", "State", "Not Applicable"];
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";

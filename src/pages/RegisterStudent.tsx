@@ -562,6 +562,7 @@ const RegisterStudent = () => {
                       <SelectItem value="ISC">ISC</SelectItem>
                       <SelectItem value="ICSE">ICSE</SelectItem>
                       <SelectItem value="CBSE">CBSE</SelectItem>
+                      <SelectItem value="IGCSE">IGCSE</SelectItem>
                       <SelectItem value="State">State</SelectItem>
                       <SelectItem value="Not Applicable">Not Applicable</SelectItem>
                     </SelectContent>
