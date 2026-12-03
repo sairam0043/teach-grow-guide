@@ -57,6 +57,7 @@ import ChatPanel from "@/components/chat/ChatPanel";
 import { toast } from "@/components/ui/sonner";
 import { detectUserTimeZone, COMMON_TIMEZONES, formatBookingTime, formatSessionDateTime } from "@/utils/timezone";
 import { getMeetingHref } from "@/utils/meeting";
+import { formatExperience } from "@/lib/utils";
 import { RescheduleDialog, DeclineRescheduleDialog } from "@/components/booking/RescheduleDialog";
 
 const parseTimingStringToDate = (timingStr: string): Date | null => {
@@ -1175,7 +1176,7 @@ const StudentDashboard = () => {
                                 <div className="flex items-center justify-between gap-1">
                                   <h3 className="font-bold text-lg text-foreground truncate capitalize">{tutor.name}</h3>
                                 </div>
-                                <p className="text-xs text-muted-foreground font-medium mt-0.5">{tutor.experience || 0} years experience</p>
+                                <p className="text-xs text-muted-foreground font-medium mt-0.5">{formatExperience(tutor.experience)}</p>
 
                                 <div className="flex items-center gap-2 mt-1.5">
                                   {tutor.rating > 0 && (

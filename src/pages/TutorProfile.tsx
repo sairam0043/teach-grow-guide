@@ -28,6 +28,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useCurrency } from "@/contexts/CurrencyContext";
 import API_URL from "@/config/api";
 import { resolveAssetUrl } from "@/lib/assetUrl";
+import { formatExperience } from "@/lib/utils";
 import {
   detectUserTimeZone,
   COMMON_TIMEZONES,
@@ -1266,7 +1267,7 @@ const TutorProfile = () => {
                       <strong className="text-foreground">{tutor.rating}</strong> ({tutor.reviewCount ?? 0} reviews)
                     </span>
                   )}
-                  <span className="flex items-center gap-1"><Clock className="h-4 w-4" />{tutor.experience} years</span>
+                  <span className="flex items-center gap-1"><Clock className="h-4 w-4" />{formatExperience(tutor.experience, "short")}</span>
                   <span className="flex items-center gap-1"><MapPin className="h-4 w-4" />{tutor.city}</span>
                 </div>
               </div>
