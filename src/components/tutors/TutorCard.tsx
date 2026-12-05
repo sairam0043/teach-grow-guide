@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { Tutor } from "@/data/mockTutors";
 import { resolveAssetUrl } from "@/lib/assetUrl";
+import { formatExperience } from "@/lib/utils";
 import { useCurrency } from "@/contexts/CurrencyContext";
 
 interface TutorCardProps {
@@ -136,7 +137,7 @@ const TutorCard = ({ tutor, isCompared = false, onToggleCompare }: TutorCardProp
                 </span>
               )}
             </div>
-            <p className="text-sm text-muted-foreground">{tutor.experience} years experience</p>
+            <p className="text-sm text-muted-foreground">{formatExperience(tutor.experience)}</p>
           </div>
           {tutor.rating > 0 && (
             <div className="flex items-center gap-1 text-sm">

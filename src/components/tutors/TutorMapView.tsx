@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import type { Tutor } from "@/data/mockTutors";
 import { getTutorCoordinates, getCityCoordinates } from "@/utils/geocoding";
 import { resolveAssetUrl } from "@/lib/assetUrl";
+import { formatExperience } from "@/lib/utils";
 import { useNavigate } from "react-router-dom";
 
 // Standard icon assets in Leaflet can be broken due to Vite bundling,
@@ -142,7 +143,7 @@ export default function TutorMapView({ tutors, selectedCity }: TutorMapViewProps
               <span class="text-amber-500 font-bold">${tutor.rating}★</span>
               <span>(${tutor.reviewCount || 0} reviews)</span>
               <span class="text-muted-foreground/30 font-light">|</span>
-              <span>${tutor.experience} yrs exp</span>
+              <span>${formatExperience(tutor.experience, "short")}</span>
             </div>
             <p class="m-0 flex items-center gap-1.5 truncate">
               <span>📍</span> 

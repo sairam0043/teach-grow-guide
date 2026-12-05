@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { Tutor } from "@/data/mockTutors";
 import { resolveAssetUrl } from "@/lib/assetUrl";
+import { formatExperience } from "@/lib/utils";
 import { useCurrency } from "@/contexts/CurrencyContext";
 
 interface TutorComparisonModalProps {
@@ -134,7 +135,7 @@ export default function TutorComparisonModal({
                   return (
                     <td key={tutor.id} className="p-3 text-center border-b border-r border-border last:border-r-0">
                       <span className={`font-semibold ${isTopExp ? "text-amber-600 dark:text-amber-400" : ""}`}>
-                        {tutor.experience} {tutor.experience === 1 ? "Year" : "Years"}
+                        {formatExperience(tutor.experience, "short")}
                       </span>
                       {isTopExp && (
                         <Badge className="ml-2 bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border-amber-300 text-[10px]">
