@@ -25,6 +25,7 @@ import axios from "axios";
 import API_URL from "@/config/api";
 import { InternationalPhoneInput } from "@/components/ui/international-phone-input";
 import { parsePhoneString, validatePhoneInput } from "@/constants/countryCodes";
+import { STUDENT_BOARD_OPTIONS } from "@/constants/studentBoards";
 
 const CLASS_OPTIONS = [
   "Class 1",
@@ -128,6 +129,7 @@ const RegisterStudent = () => {
   const [customClass, setCustomClass] = useState("");
   const [studentBoard, setStudentBoard] = useState("");
   const [studentState, setStudentState] = useState("");
+  const [studentOtherBoard, setStudentOtherBoard] = useState("");
   const [interestedSubject, setInterestedSubject] = useState("");
   const [heardAboutUs, setHeardAboutUs] = useState("");
   const [customHeardAboutUs, setCustomHeardAboutUs] = useState("");
@@ -225,6 +227,11 @@ const RegisterStudent = () => {
       return;
     }
 
+    if (studentBoard === "Other" && !studentOtherBoard.trim()) {
+      toast.error("Please specify your school board.");
+      return;
+    }
+
     if (!interestedSubject.trim()) {
       toast.error("Please enter the subject(s) you are interested in.");
       return;
@@ -265,6 +272,7 @@ const RegisterStudent = () => {
     setRegistering(true);
     const finalClass = studentClass === "Other" ? customClass.trim() : studentClass;
     const finalHeardAboutUs = heardAboutUs === "Other" ? customHeardAboutUs.trim() : heardAboutUs;
+    const finalBoard = studentBoard === "Other" ? studentOtherBoard.trim() : studentBoard;
 
     const parsedPhone = parsePhoneString(phone);
     const phoneCheck = validatePhoneInput(parsedPhone.dialCode, parsedPhone.nationalNumber);
@@ -274,7 +282,7 @@ const RegisterStudent = () => {
       full_name: name,
       phone: finalPhone,
       student_class: finalClass,
-      student_board: studentBoard,
+      student_board: finalBoard,
       student_state: studentBoard === "State" ? studentState.trim() : "",
       student_or_parent: studentOrParent,
       student_name: studentOrParent === "Parent" ? studentName.trim() : "",
@@ -551,6 +559,7 @@ const RegisterStudent = () => {
                     onValueChange={(value) => {
                       setStudentBoard(value);
                       if (value !== "State") setStudentState("");
+                      if (value !== "Other") setStudentOtherBoard("");
                     }}
                     required
                   >
@@ -558,15 +567,25 @@ const RegisterStudent = () => {
                       <SelectValue placeholder="Select Board" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="IB">IB</SelectItem>
-                      <SelectItem value="ISC">ISC</SelectItem>
-                      <SelectItem value="ICSE">ICSE</SelectItem>
-                      <SelectItem value="CBSE">CBSE</SelectItem>
-                      <SelectItem value="State">State</SelectItem>
-                      <SelectItem value="Not Applicable">Not Applicable</SelectItem>
+                      {STUDENT_BOARD_OPTIONS.map((board) => (
+                        <SelectItem key={board} value={board}>{board}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
+                {studentBoard === "Other" && (
+                  <div className="space-y-2 animate-in fade-in slide-in-from-top-2 duration-200">
+                    <Label htmlFor="studentOtherBoard">Specify your board</Label>
+                    <Input
+                      id="studentOtherBoard"
+                      required
+                      maxLength={100}
+                      placeholder="Enter your school board"
+                      value={studentOtherBoard}
+                      onChange={(e) => setStudentOtherBoard(e.target.value)}
+                    />
+                  </div>
+                )}
                 {studentBoard === "State" && (
                   <div className="space-y-2 animate-in fade-in slide-in-from-top-2 duration-200">
                     <Label htmlFor="studentState">Which State?</Label>

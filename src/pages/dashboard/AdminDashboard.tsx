@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuth } from "@/contexts/AuthContext";
 import { InternationalPhoneInput } from "@/components/ui/international-phone-input";
 import { parsePhoneString, validatePhoneInput } from "@/constants/countryCodes";
+import { STUDENT_BOARD_OPTIONS } from "@/constants/studentBoards";
 import ChatPanel from "@/components/chat/ChatPanel";
 import AdminConversationViewer from "@/components/chat/AdminConversationViewer";
 import CustomServiceRequestsViewer from "@/components/admin/CustomServiceRequestsViewer";
@@ -94,8 +95,6 @@ const STUDENT_CLASS_OPTIONS = [
   "College / University",
   "Other"
 ];
-
-const STUDENT_BOARD_OPTIONS = ["IB", "ISC", "ICSE", "CBSE", "State", "Not Applicable"];
 
 const STUDENT_HEARD_ABOUT_US_OPTIONS = [
   "Google Search",
@@ -223,9 +222,26 @@ const AdminDashboard = () => {
   const dispatch = useDispatch<AppDispatch>();
   const { user } = useAuth();
   const { adminStats, loading: statsLoading } = useSelector((state: RootState) => state.dashboard);
+  const { token } = useSelector((state: RootState) => state.auth);
   const [tutors, setTutors] = useState<any[]>([]);
   const [students, setStudents] = useState<any[]>([]);
   const [studentSearch, setStudentSearch] = useState("");
+  const [adminStudentName, setAdminStudentName] = useState("");
+  const [adminStudentEmail, setAdminStudentEmail] = useState("");
+  const [adminStudentPhone, setAdminStudentPhone] = useState("");
+  const [adminStudentPassword, setAdminStudentPassword] = useState("");
+  const [adminStudentClass, setAdminStudentClass] = useState("");
+  const [adminStudentBoard, setAdminStudentBoard] = useState("");
+  const [adminStudentOtherBoard, setAdminStudentOtherBoard] = useState("");
+  const [adminStudentSubject, setAdminStudentSubject] = useState("");
+  const [isRegisteringAdminStudent, setIsRegisteringAdminStudent] = useState(false);
+  const [activeAdminStudentAction, setActiveAdminStudentAction] = useState<"register" | "book" | null>(null);
+  const [adminBookingStudentId, setAdminBookingStudentId] = useState("");
+  const [adminBookingTutorId, setAdminBookingTutorId] = useState("");
+  const [adminBookingSubject, setAdminBookingSubject] = useState("");
+  const [adminBookingTopic, setAdminBookingTopic] = useState("");
+  const [adminBookingDate, setAdminBookingDate] = useState("");
+  const [isCreatingAdminBooking, setIsCreatingAdminBooking] = useState(false);
   const [approvedTutorSearch, setApprovedTutorSearch] = useState("");
   const [pendingTutorSearch, setPendingTutorSearch] = useState("");
   const [bookings, setBookings] = useState<any[]>([]);
@@ -246,6 +262,7 @@ const AdminDashboard = () => {
   const [editStudentPhone, setEditStudentPhone] = useState("");
   const [editStudentClass, setEditStudentClass] = useState("");
   const [editStudentBoard, setEditStudentBoard] = useState("");
+  const [editStudentOtherBoard, setEditStudentOtherBoard] = useState("");
   const [editStudentState, setEditStudentState] = useState("");
   const [editStudentOrParent, setEditStudentOrParent] = useState("Student");
   const [editStudentChildName, setEditStudentChildName] = useState("");
@@ -655,7 +672,9 @@ const AdminDashboard = () => {
     setEditStudentEmail(student.email || "");
     setEditStudentPhone(student.phone || "");
     setEditStudentClass(student.student_class || student.studentClass || "");
-    setEditStudentBoard(student.student_board || student.studentBoard || "");
+    const currentBoard = student.student_board || student.studentBoard || "";
+    setEditStudentBoard(STUDENT_BOARD_OPTIONS.includes(currentBoard) ? currentBoard : currentBoard ? "Other" : "");
+    setEditStudentOtherBoard(STUDENT_BOARD_OPTIONS.includes(currentBoard) ? "" : currentBoard);
     setEditStudentState(student.student_state || student.studentState || "");
     setEditStudentOrParent(student.student_or_parent || "Student");
     setEditStudentChildName(student.student_name || "");
@@ -712,6 +731,11 @@ const AdminDashboard = () => {
       return;
     }
 
+    if (editStudentBoard === "Other" && !editStudentOtherBoard.trim()) {
+      toast.error("Please specify the student's school board");
+      return;
+    }
+
     let cleanPhone = editStudentPhone.trim();
     if (cleanPhone) {
       const parsed = parsePhoneString(cleanPhone);
@@ -730,7 +754,7 @@ const AdminDashboard = () => {
         email: editStudentEmail.trim().toLowerCase(),
         phone: cleanPhone,
         student_class: editStudentClass,
-        student_board: editStudentBoard,
+        student_board: editStudentBoard === "Other" ? editStudentOtherBoard.trim() : editStudentBoard,
         student_state: editStudentBoard === "State" ? editStudentState.trim() : "",
         student_or_parent: editStudentOrParent,
         student_name: editStudentOrParent === "Parent" ? editStudentChildName.trim() : "",
@@ -1047,6 +1071,104 @@ const AdminDashboard = () => {
       toast.error("Failed to load platform course payments");
     } finally {
       setLoadingCoursePayments(false);
+    }
+  };
+
+  const handleAdminStudentRegistration = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token) {
+      toast.error("Your admin session has expired. Please sign in again.");
+      return;
+    }
+    if (adminStudentPassword.length < 8) {
+      toast.error("Password must be at least 8 characters long.");
+      return;
+    }
+    if (adminStudentBoard === "Other" && !adminStudentOtherBoard.trim()) {
+      toast.error("Please specify the student's school board.");
+      return;
+    }
+
+    setIsRegisteringAdminStudent(true);
+    try {
+      const response = await axios.post(
+        `${API_URL}/dashboard/admin/students`,
+        {
+          full_name: adminStudentName,
+          email: adminStudentEmail,
+          phone: adminStudentPhone,
+          password: adminStudentPassword,
+          student_class: adminStudentClass,
+          student_board: adminStudentBoard === "Other" ? adminStudentOtherBoard.trim() : adminStudentBoard,
+          interested_subject: adminStudentSubject,
+        },
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      const student = response.data.student;
+      setStudents((currentStudents) => [student, ...currentStudents]);
+      setAdminBookingStudentId(student._id || student.id);
+      setAdminStudentName("");
+      setAdminStudentEmail("");
+      setAdminStudentPhone("");
+      setAdminStudentPassword("");
+      setAdminStudentClass("");
+      setAdminStudentBoard("");
+      setAdminStudentOtherBoard("");
+      setAdminStudentSubject("");
+      setActiveAdminStudentAction("book");
+      toast.success("Student account registered. You can now book them with a tutor.");
+    } catch (error) {
+      const message = axios.isAxiosError(error) && typeof error.response?.data?.message === "string"
+        ? error.response.data.message
+        : "Failed to register student.";
+      toast.error(message);
+    } finally {
+      setIsRegisteringAdminStudent(false);
+    }
+  };
+
+  const handleAdminStudentBooking = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token) {
+      toast.error("Your admin session has expired. Please sign in again.");
+      return;
+    }
+    const scheduledAt = new Date(adminBookingDate);
+    if (!adminBookingStudentId || !adminBookingTutorId || !adminBookingSubject.trim() || !adminBookingDate || Number.isNaN(scheduledAt.getTime())) {
+      toast.error("Select a student and tutor, and enter a subject and valid booking time.");
+      return;
+    }
+    if (scheduledAt <= new Date()) {
+      toast.error("Booking time must be in the future.");
+      return;
+    }
+
+    setIsCreatingAdminBooking(true);
+    try {
+      const response = await axios.post(
+        `${API_URL}/dashboard/admin/bookings`,
+        {
+          studentId: adminBookingStudentId,
+          tutorId: adminBookingTutorId,
+          subject: adminBookingSubject.trim(),
+          topicToLearn: adminBookingTopic.trim(),
+          timing: format(scheduledAt, "MMMM do, yyyy 'at' h:mm a"),
+          utcTiming: scheduledAt.toISOString(),
+        },
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      setBookings((currentBookings) => [response.data.booking, ...currentBookings]);
+      setAdminBookingSubject("");
+      setAdminBookingTopic("");
+      setAdminBookingDate("");
+      toast.success("Student booked with tutor successfully.");
+    } catch (error) {
+      const message = axios.isAxiosError(error) && typeof error.response?.data?.message === "string"
+        ? error.response.data.message
+        : "Failed to book student with tutor.";
+      toast.error(message);
+    } finally {
+      setIsCreatingAdminBooking(false);
     }
   };
 
@@ -2124,6 +2246,154 @@ const AdminDashboard = () => {
           </TabsContent>
 
           <TabsContent value="students">
+            <div className="mb-6 space-y-4">
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  type="button"
+                  variant={activeAdminStudentAction === "register" ? "default" : "outline"}
+                  aria-expanded={activeAdminStudentAction === "register"}
+                  onClick={() => setActiveAdminStudentAction((active) => active === "register" ? null : "register")}
+                >
+                  <PlusCircle className="mr-2 h-4 w-4" />
+                  Register Student
+                </Button>
+                <Button
+                  type="button"
+                  variant={activeAdminStudentAction === "book" ? "default" : "outline"}
+                  aria-expanded={activeAdminStudentAction === "book"}
+                  onClick={() => setActiveAdminStudentAction((active) => active === "book" ? null : "book")}
+                >
+                  <BookOpen className="mr-2 h-4 w-4" />
+                  Book Student with Tutor
+                </Button>
+              </div>
+              {activeAdminStudentAction === "register" && <Card className="max-w-3xl shadow-md border-border/50">
+                <CardHeader className="bg-indigo-50/60 dark:bg-indigo-950/20 border-b pb-4">
+                  <CardTitle className="text-xl flex items-center gap-2"><PlusCircle className="h-5 w-5 text-indigo-500" /> Register Student</CardTitle>
+                  <CardDescription>Create a student account from the admin dashboard.</CardDescription>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <form onSubmit={handleAdminStudentRegistration} className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-student-name">Student / parent name</Label>
+                      <Input id="admin-student-name" value={adminStudentName} onChange={(event) => setAdminStudentName(event.target.value)} required />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-student-email">Email</Label>
+                      <Input id="admin-student-email" type="email" value={adminStudentEmail} onChange={(event) => setAdminStudentEmail(event.target.value)} required />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-student-phone">Phone (optional)</Label>
+                      <Input id="admin-student-phone" type="tel" value={adminStudentPhone} onChange={(event) => setAdminStudentPhone(event.target.value)} />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-student-password">Initial password</Label>
+                      <Input id="admin-student-password" type="password" minLength={8} value={adminStudentPassword} onChange={(event) => setAdminStudentPassword(event.target.value)} required />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Class / grade</Label>
+                      <Select value={adminStudentClass} onValueChange={setAdminStudentClass}>
+                        <SelectTrigger><SelectValue placeholder="Select class" /></SelectTrigger>
+                        <SelectContent>
+                          {STUDENT_CLASS_OPTIONS.map((studentClass) => <SelectItem key={studentClass} value={studentClass}>{studentClass}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>School board</Label>
+                      <Select
+                        value={adminStudentBoard}
+                        onValueChange={(value) => {
+                          setAdminStudentBoard(value);
+                          if (value !== "Other") setAdminStudentOtherBoard("");
+                        }}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Select board" /></SelectTrigger>
+                        <SelectContent>
+                          {STUDENT_BOARD_OPTIONS.map((board) => <SelectItem key={board} value={board}>{board}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {adminStudentBoard === "Other" && (
+                      <div className="space-y-2">
+                        <Label htmlFor="admin-student-other-board">Specify school board</Label>
+                        <Input
+                          id="admin-student-other-board"
+                          value={adminStudentOtherBoard}
+                          onChange={(event) => setAdminStudentOtherBoard(event.target.value)}
+                          maxLength={100}
+                          required
+                        />
+                      </div>
+                    )}
+                    <div className="space-y-2 sm:col-span-2">
+                      <Label htmlFor="admin-student-subject">Interested subject (optional)</Label>
+                      <Input id="admin-student-subject" value={adminStudentSubject} onChange={(event) => setAdminStudentSubject(event.target.value)} />
+                    </div>
+                    <Button type="submit" className="sm:col-span-2" disabled={isRegisteringAdminStudent}>
+                      {isRegisteringAdminStudent ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PlusCircle className="mr-2 h-4 w-4" />}
+                      {isRegisteringAdminStudent ? "Registering..." : "Register Student"}
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>}
+
+              {activeAdminStudentAction === "book" && <Card className="max-w-3xl shadow-md border-border/50">
+                <CardHeader className="bg-violet-50/60 dark:bg-violet-950/20 border-b pb-4">
+                  <CardTitle className="text-xl flex items-center gap-2"><BookOpen className="h-5 w-5 text-violet-500" /> Book Student with Tutor</CardTitle>
+                  <CardDescription>Choose an existing student or register one above, then assign an approved tutor.</CardDescription>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <form onSubmit={handleAdminStudentBooking} className="grid gap-4">
+                    <div className="space-y-2">
+                      <Label>Student</Label>
+                      <Select value={adminBookingStudentId} onValueChange={setAdminBookingStudentId}>
+                        <SelectTrigger><SelectValue placeholder="Select an existing student" /></SelectTrigger>
+                        <SelectContent>
+                          {students.map((student) => {
+                            const id = student._id || student.id;
+                            return id ? <SelectItem key={id} value={String(id)}>{student.full_name || student.email} ({student.email})</SelectItem> : null;
+                          })}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Tutor</Label>
+                      <Select value={adminBookingTutorId} onValueChange={setAdminBookingTutorId}>
+                        <SelectTrigger><SelectValue placeholder="Select an approved tutor" /></SelectTrigger>
+                        <SelectContent>
+                          {tutors.filter((tutor) => tutor.status === "approved").map((tutor) => (
+                            <SelectItem key={tutor.id || tutor._id} value={String(tutor.id || tutor._id)}>
+                              {tutor.name || tutor.userId?.full_name} — {(tutor.subjects || []).join(", ") || "No subjects listed"}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="admin-booking-subject">Subject</Label>
+                        <Input id="admin-booking-subject" value={adminBookingSubject} onChange={(event) => setAdminBookingSubject(event.target.value)} required />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="admin-booking-date">Date and time</Label>
+                        <Input id="admin-booking-date" type="datetime-local" min={format(new Date(), "yyyy-MM-dd'T'HH:mm")} value={adminBookingDate} onChange={(event) => setAdminBookingDate(event.target.value)} required />
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-booking-topic">Topic / notes (optional)</Label>
+                      <Textarea id="admin-booking-topic" value={adminBookingTopic} onChange={(event) => setAdminBookingTopic(event.target.value)} rows={3} />
+                    </div>
+                    <Button type="submit" disabled={isCreatingAdminBooking || students.length === 0 || !tutors.some((tutor) => tutor.status === "approved")}>
+                      {isCreatingAdminBooking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <BookOpen className="mr-2 h-4 w-4" />}
+                      {isCreatingAdminBooking ? "Booking..." : "Book Student"}
+                    </Button>
+                    {students.length === 0 && <p className="text-sm text-muted-foreground">Register a student to enable booking.</p>}
+                  </form>
+                </CardContent>
+              </Card>}
+            </div>
+
             <Card className="shadow-md border-border/50">
               <CardHeader className="bg-secondary/20 border-b pb-4">
                 <CardTitle className="text-xl flex items-center gap-2"><Users className="h-5 w-5 text-indigo-500" /> Registered Students</CardTitle>
@@ -4938,6 +5208,7 @@ const AdminDashboard = () => {
                       onValueChange={(value) => {
                         setEditStudentBoard(value);
                         if (value !== "State") setEditStudentState("");
+                        if (value !== "Other") setEditStudentOtherBoard("");
                       }}
                     >
                       <SelectTrigger className="h-9 text-xs sm:text-sm bg-background font-semibold">
@@ -4947,12 +5218,22 @@ const AdminDashboard = () => {
                         {STUDENT_BOARD_OPTIONS.map((board) => (
                           <SelectItem key={board} value={board}>{board}</SelectItem>
                         ))}
-                        {!STUDENT_BOARD_OPTIONS.includes(editStudentBoard) && editStudentBoard && (
-                          <SelectItem value={editStudentBoard}>{editStudentBoard}</SelectItem>
-                        )}
                       </SelectContent>
                     </Select>
                   </div>
+
+                  {editStudentBoard === "Other" && (
+                    <div className="space-y-1 animate-in fade-in duration-150">
+                      <Label className="text-xs font-bold text-foreground">Specify school board *</Label>
+                      <Input
+                        value={editStudentOtherBoard}
+                        onChange={(e) => setEditStudentOtherBoard(e.target.value)}
+                        maxLength={100}
+                        placeholder="Enter the student's school board"
+                        className="h-9 text-xs sm:text-sm bg-background font-semibold"
+                      />
+                    </div>
+                  )}
 
                   {editStudentBoard === "State" && (
                     <div className="space-y-1 animate-in fade-in duration-150">

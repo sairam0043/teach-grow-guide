@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const User = require('../schemas/userSchema');
 const Tutor = require('../schemas/tutorSchema');
 const Booking = require('../schemas/bookingSchema');
@@ -59,6 +60,24 @@ const requireTutorStudentAccess = async (req, res, next) => {
   } catch (err) {
     console.error('[Tutor Student Notes] Access check failed:', err);
     return res.status(500).json({ message: 'Unable to verify access to student notes' });
+  }
+};
+
+const requireAdmin = (req, res, next) => {
+  const authorization = req.headers.authorization || '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+  if (!token) {
+    return res.status(401).json({ message: 'Authentication is required' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded || typeof decoded === 'string' || decoded.role !== 'admin' || !decoded.userId) {
+      return res.status(403).json({ message: 'Only administrators can perform this action' });
+    }
+    next();
+  } catch (err) {
+    return res.status(401).json({ message: 'Invalid or expired authentication token' });
   }
 };
 
@@ -230,6 +249,122 @@ router.get('/admin/bookings', async (req, res) => {
     res.json(formatted);
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/admin/students', requireAdmin, async (req, res) => {
+  try {
+    const fullName = typeof req.body?.full_name === 'string' ? req.body.full_name.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!fullName || !email || !password) {
+      return res.status(400).json({ message: 'Name, email, and password are required' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Please enter a valid email address' });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ message: 'Password must be at least 8 characters long' });
+    }
+    if (await User.exists({ email })) {
+      return res.status(409).json({ message: 'A user with this email address already exists' });
+    }
+
+    let phone = '';
+    if (typeof req.body.phone === 'string' && req.body.phone.trim()) {
+      const phoneCheck = validateAndNormalizePhone(req.body.phone);
+      if (!phoneCheck.valid) {
+        return res.status(400).json({ message: phoneCheck.error || 'Please enter a valid mobile number' });
+      }
+      phone = phoneCheck.normalized;
+    }
+
+    const student = await User.create({
+      full_name: fullName,
+      email,
+      password: await bcrypt.hash(password, 10),
+      phone,
+      role: 'student',
+      student_class: typeof req.body.student_class === 'string' ? req.body.student_class.trim() : '',
+      student_board: typeof req.body.student_board === 'string' ? req.body.student_board.trim() : '',
+      interested_subject: typeof req.body.interested_subject === 'string' ? req.body.interested_subject.trim() : '',
+      timezone: 'Asia/Kolkata',
+    });
+
+    const studentResponse = student.toObject();
+    delete studentResponse.password;
+    return res.status(201).json({ student: studentResponse });
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(409).json({ message: 'A user with this email address already exists' });
+    }
+    console.error('[Admin Student Registration] Failed:', err);
+    return res.status(500).json({ message: 'Unable to register student' });
+  }
+});
+
+router.post('/admin/bookings', requireAdmin, async (req, res) => {
+  try {
+    const { studentId, tutorId, timing, utcTiming, subject, topicToLearn } = req.body || {};
+    if (
+      typeof studentId !== 'string' ||
+      typeof tutorId !== 'string' ||
+      typeof timing !== 'string' ||
+      !timing.trim() ||
+      typeof utcTiming !== 'string' ||
+      typeof subject !== 'string' ||
+      !subject.trim()
+    ) {
+      return res.status(400).json({ message: 'Student, tutor, subject, and booking time are required' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(studentId) || !mongoose.Types.ObjectId.isValid(tutorId)) {
+      return res.status(400).json({ message: 'A valid student and tutor are required' });
+    }
+
+    const scheduledAt = new Date(utcTiming);
+    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt <= new Date()) {
+      return res.status(400).json({ message: 'Booking time must be in the future' });
+    }
+
+    const [student, tutor] = await Promise.all([
+      User.findOne({ _id: studentId, role: 'student' }),
+      Tutor.findOne({ _id: tutorId, status: 'approved' }),
+    ]);
+    if (!student) {
+      return res.status(404).json({ message: 'Student account not found' });
+    }
+    if (!tutor) {
+      return res.status(404).json({ message: 'Approved tutor not found' });
+    }
+
+    const conflictingBooking = await Booking.findOne({
+      tutorId: tutor._id,
+      status: { $in: ['pending', 'pending_payment', 'confirmed', 'enrolled'] },
+      $or: [{ utcTiming: scheduledAt }, { timing }],
+    });
+    if (conflictingBooking) {
+      return res.status(409).json({ message: 'This tutor already has an active booking at that time' });
+    }
+
+    const booking = await Booking.create({
+      tutorId: tutor._id,
+      tutorName: tutor.name,
+      timing: timing.trim(),
+      utcTiming: scheduledAt,
+      studentId: student._id.toString(),
+      studentName: student.full_name,
+      studentEmail: student.email,
+      subject: subject.trim(),
+      topicToLearn: typeof topicToLearn === 'string' ? topicToLearn.trim() : '',
+      status: 'confirmed',
+      planType: 'Admin Assigned',
+    });
+
+    return res.status(201).json({ booking });
+  } catch (err) {
+    console.error('[Admin Tutor Booking] Failed:', err);
+    return res.status(500).json({ message: 'Unable to book student with tutor' });
   }
 });
 
