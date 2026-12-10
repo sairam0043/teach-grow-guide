@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Search, BookOpen, Calendar, CreditCard, ArrowRight, Users, Clock } from "lucide-react";
+import { Search, BookOpen, Calendar, CreditCard, ArrowRight } from "lucide-react";
 import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,25 +23,6 @@ const steps = [
 
 const Index = () => {
   const { user, role } = useAuth();
-  const navigate = useNavigate();
-
-  const { data: groupBatches = [], isLoading: isLoadingBatches } = useQuery<any[]>({
-    queryKey: ['batches', 'advertisements'],
-    queryFn: async () => {
-      const res = await axios.get(`${API_URL}/batches?status=published,active`);
-      return res.data;
-    },
-    staleTime: 5 * 60 * 1000
-  });
-
-  const handleBatchEnrollment = (batchId: string) => {
-    if (!user) {
-      sessionStorage.setItem("pending_batch_enrollment", batchId);
-      navigate("/login");
-      return;
-    }
-    navigate("/batches");
-  };
 
   const { data: featuredTutors = [], isLoading } = useQuery<Tutor[]>({
     queryKey: ['tutors', 'featured'],
@@ -196,91 +177,6 @@ const Index = () => {
               )}
             </div>
           </motion.div>
-        </div>
-      </section>
-
-      {/* Group batch advertisements */}
-      <section className="py-16 bg-background">
-        <div className="container">
-          <div className="mb-8 flex items-end justify-between gap-4">
-            <div>
-              <h2 className="mb-2 text-3xl font-bold text-foreground md:text-4xl">Group Batches</h2>
-              <p className="text-lg text-muted-foreground">Live interactive batches with a fixed weekly schedule</p>
-            </div>
-            <Button variant="outline" asChild className="hidden md:flex">
-              <Link to="/batches">View All <ArrowRight className="ml-2 h-4 w-4" /></Link>
-            </Button>
-          </div>
-
-          {isLoadingBatches ? (
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {[1, 2, 3].map(i => (
-                <Skeleton key={i} className="h-72 w-full rounded-xl" />
-              ))}
-            </div>
-          ) : groupBatches.length > 0 ? (
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {groupBatches.slice(0, 6).map(batch => {
-                const fee = batch.pricing?.discountedFee || batch.pricing?.monthlyFee || 0;
-                const scheduleText = batch.schedule?.map((slot: any) =>
-                  `${slot.dayOfWeek}: ${slot.startTime} - ${slot.endTime}`
-                ).join(", ");
-
-                return (
-                  <div key={batch._id} className="flex flex-col overflow-hidden rounded-xl border bg-card shadow-card">
-                    <div className="border-b bg-primary/5 p-5">
-                      <div className="mb-3 flex items-center justify-between gap-2">
-                        <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
-                          {batch.standard}
-                        </span>
-                        <span className="text-xs font-semibold text-muted-foreground">{batch.board}</span>
-                      </div>
-                      <h3 className="text-xl font-bold text-card-foreground">{batch.title}</h3>
-                    </div>
-                    <div className="flex-1 space-y-3 p-5 text-sm">
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <BookOpen className="h-4 w-4 text-primary" />
-                        <span><strong className="text-foreground">Subject:</strong> {batch.subject}</span>
-                      </div>
-                      <div className="flex items-start gap-2 text-muted-foreground">
-                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                        <div>
-                          <strong className="text-foreground">Timings:</strong> {scheduleText || "Timings to be announced"}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <Calendar className="h-4 w-4 text-primary" />
-                        <span><strong className="text-foreground">Weekly classes:</strong> {batch.classesPerWeek || 2} classes</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <Users className="h-4 w-4 text-primary" />
-                        <span><strong className="text-foreground">Class:</strong> {batch.standard}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between border-t p-5">
-                      <div>
-                        <p className="text-xs text-muted-foreground">Price</p>
-                        <p className="text-2xl font-bold text-primary">₹{fee.toLocaleString()}<span className="text-xs font-normal text-muted-foreground"> / month</span></p>
-                      </div>
-                      <Button onClick={() => handleBatchEnrollment(batch._id)} className="font-bold">
-                        Enroll
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-dashed p-10 text-center text-muted-foreground">
-              No group batches available at the moment.
-            </div>
-          )}
-
-          <div className="mt-8 text-center md:hidden">
-            <Button variant="outline" asChild>
-              <Link to="/batches">View All Batches <ArrowRight className="ml-2 h-4 w-4" /></Link>
-            </Button>
-          </div>
         </div>
       </section>
 

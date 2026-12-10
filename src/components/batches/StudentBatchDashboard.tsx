@@ -208,7 +208,9 @@ export const StudentBatchDashboard: React.FC<StudentBatchDashboardProps> = ({
           <CardContent className="p-6">
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {availableBatches.map(batch => {
-                const fee = batch.pricing?.discountedFee || batch.pricing?.monthlyFee || 0;
+                const fee = batch.isDiscountedFeeEnabled !== false && batch.pricing?.discountedFee
+                  ? batch.pricing.discountedFee
+                  : batch.pricing?.monthlyFee || 0;
                 const scheduleText = batch.schedule?.map((slot: any) =>
                   `${slot.dayOfWeek}: ${slot.startTime} - ${slot.endTime}`
                 ).join(" | ");
@@ -247,7 +249,7 @@ export const StudentBatchDashboard: React.FC<StudentBatchDashboardProps> = ({
                 My Enrolled Group Batches ({enrolledBatches.length})
               </CardTitle>
               <CardDescription>
-                Small group batches (3–5 students) with at least 2 scheduled classes/week (60 minutes each).
+                Small group batches with at least 2 scheduled classes/week (60 minutes each).
               </CardDescription>
             </div>
             <Button asChild size="sm" className="bg-purple-600 hover:bg-purple-700 text-white font-bold gap-1 shadow-sm">
@@ -299,8 +301,12 @@ export const StudentBatchDashboard: React.FC<StudentBatchDashboardProps> = ({
                         </div>
                         <p className="text-xs text-muted-foreground mt-1 flex items-center gap-2">
                           <span>Subject: <strong className="text-foreground">{batch.subject}</strong></span>
-                          <span>•</span>
-                          <span>Assigned Tutor: <strong className="text-foreground">{batch.tutorName || "Tutor"}</strong></span>
+                          {batch.isTutorEnabled !== false && (
+                            <>
+                              <span>•</span>
+                              <span>Assigned Tutor: <strong className="text-foreground">{batch.tutorName || "Tutor"}</strong></span>
+                            </>
+                          )}
                         </p>
                       </div>
 
@@ -352,7 +358,9 @@ export const StudentBatchDashboard: React.FC<StudentBatchDashboardProps> = ({
                         <div className="text-xs space-y-1">
                           <div className="flex justify-between">
                             <span className="text-muted-foreground">Monthly Plan:</span>
-                            <span className="font-bold text-foreground">₹{(batch.pricing?.discountedFee || batch.pricing?.monthlyFee).toLocaleString()} / month</span>
+                            <span className="font-bold text-foreground">₹{(batch.isDiscountedFeeEnabled !== false && batch.pricing?.discountedFee
+                              ? batch.pricing.discountedFee
+                              : batch.pricing?.monthlyFee).toLocaleString()} / month</span>
                           </div>
                           <div className="flex justify-between">
                             <span className="text-muted-foreground">Billing Period Ends:</span>

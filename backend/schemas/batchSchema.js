@@ -87,10 +87,13 @@ const batchSchema = new mongoose.Schema({
   tutorEmail: { type: String, default: '', trim: true },
   tutorPhone: { type: String, default: '', trim: true },
   tutorPhoto: { type: String, default: '' },
+  isTutorEnabled: { type: Boolean, default: true },
 
   // Capacity Constraints (3 min, 5 max)
   minStudents: { type: Number, default: 3, min: 1 },
   maxStudents: { type: Number, default: 5, max: 10 },
+  isMinStudentsEnabled: { type: Boolean, default: true },
+  isMaxStudentsEnabled: { type: Boolean, default: true },
 
   // Pricing (Monthly Subscription, Admin Controlled)
   pricing: {
@@ -113,6 +116,9 @@ const batchSchema = new mongoose.Schema({
     enum: ['draft', 'published', 'active', 'completed', 'cancelled'],
     default: 'published'
   },
+  isEnabled: { type: Boolean, default: true },
+  isMonthlyFeeEnabled: { type: Boolean, default: true },
+  isDiscountedFeeEnabled: { type: Boolean, default: true },
   startDate: { type: Date, default: Date.now },
   endDate: { type: Date },
 

@@ -62,6 +62,7 @@ const Login = () => {
 
     if (userRole === "admin") navigate("/dashboard/admin");
     else if (userRole === "hr") navigate("/dashboard/hr");
+    else if (userRole === "coordinator") navigate("/dashboard/coordinator");
     else if (userRole === "tutor") navigate("/dashboard/tutor");
     else navigate("/dashboard/student");
   };

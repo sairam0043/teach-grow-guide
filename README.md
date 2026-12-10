@@ -648,6 +648,7 @@ teach-grow-guide/
 │   └── scripts/                    # Database Seed & Maintenance CLI Tools
 │       ├── createAdmin.js          # Interactive script to provision Admin account
 │       ├── createHRAccount.js      # Interactive script to provision HR / Finance account
+│       ├── createCoordinatorAccount.js # Provision coordinator dashboard access
 │       ├── seedTutor.js            # Seed mock tutors across subjects and Indian cities
 │       ├── seedCredentials.js      # Seed demo user credentials
 │       ├── getAdminRefreshToken.js # Utility to generate Google OAuth2 refresh token
@@ -900,6 +901,7 @@ The `backend/scripts/` directory contains automated management scripts:
 | :--- | :--- | :--- |
 | `createAdmin.js` | `node backend/scripts/createAdmin.js` | Prompts for email/password and provisions an active `admin` user account. |
 | `createHRAccount.js` | `node backend/scripts/createHRAccount.js` | Prompts for email/password and provisions an active `hr` finance account. |
+| `createCoordinatorAccount.js` | `npm --prefix backend run create-coordinator` | Provisions or updates the coordinator account; set `COORDINATOR_EMAIL` and `COORDINATOR_PASSWORD` in the environment and configure `MONGO_URI` in `backend/.env`. |
 | `seedTutor.js` | `node backend/scripts/seedTutor.js` | Seeds realistic tutor profiles with subjects, ratings, pricing history, and geocodes. |
 | `seedCredentials.js` | `node backend/scripts/seedCredentials.js` | Seeds standard test accounts (`student@cuvasol.com`, `tutor@cuvasol.com`). |
 | `getAdminRefreshToken.js`| `node backend/scripts/getAdminRefreshToken.js` | Generates Google OAuth2 offline refresh token for calendar management. |
