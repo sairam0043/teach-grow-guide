@@ -250,6 +250,10 @@ router.post('/register', async (req, res) => {
   try {
     const { email, password, full_name, phone, role, availableTimings, timezone, student_class, studentClass, student_board, studentBoard, student_state, studentState, student_or_parent, studentOrParent, student_name, studentName, interested_subject, interestedSubject, subject, subject_interests, subjectInterests, heard_about_us, heardAboutUs, referredBy, otp, ...tutorData } = req.body;
 
+    if (!['student', 'tutor'].includes(role)) {
+      return res.status(400).json({ message: 'Only student and tutor accounts can register here.' });
+    }
+
     // Validate phone number (Supports India & International mobile numbers)
     const phoneCheck = validateAndNormalizePhone(phone);
     if (!phoneCheck.valid) {
@@ -617,6 +621,10 @@ router.post('/google', async (req, res) => {
         await user.save();
       }
     } else {
+      if (!['student', 'tutor'].includes(role || 'student')) {
+        return res.status(400).json({ message: 'Only student and tutor accounts can register here.' });
+      }
+
       // Create new user
       user = new User({
         email,

@@ -29,6 +29,7 @@ import StudentDashboard from "./pages/dashboard/StudentDashboard";
 import TutorDashboard from "./pages/dashboard/TutorDashboard";
 import AdminDashboard from "./pages/dashboard/AdminDashboard";
 import HRDashboard from "./pages/dashboard/HRDashboard";
+import CoordinatorDashboard from "./pages/dashboard/CoordinatorDashboard";
 import RecentlyViewed from "./pages/RecentlyViewed";
 import NotFound from "./pages/NotFound";
 import ApproveBooking from "./pages/ApproveBooking";
@@ -195,6 +196,10 @@ const App = () => {
                   <Route
                     path="/dashboard/hr"
                     element={<ProtectedRoute allowedRoles={["admin", "hr"]}><HRDashboard /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/dashboard/coordinator"
+                    element={<ProtectedRoute allowedRoles={["coordinator"]}><CoordinatorDashboard /></ProtectedRoute>}
                   />
                   <Route
                     path="/hr/payouts"

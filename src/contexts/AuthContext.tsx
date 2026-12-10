@@ -3,10 +3,11 @@ import { useDispatch, useSelector } from "react-redux";
 import { AppDispatch, RootState } from "@/redux/store";
 import { loginUser, registerUser, logout, googleLogin } from "@/redux/slices/authSlice";
 
-type AppRole = "admin" | "hr" | "student" | "tutor";
+type AppRole = "admin" | "hr" | "coordinator" | "student" | "tutor";
 
 interface AppUser {
   id: string;
+  _id?: string;
   email: string;
   full_name?: string;
   phone?: string;

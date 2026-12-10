@@ -29,7 +29,7 @@ const userSchema = new mongoose.Schema({
   interested_subject: { type: String, trim: true },
   subject_interests: [{ type: String }],
   heard_about_us: { type: String },
-  role: { type: String, enum: ['admin', 'hr', 'student', 'tutor'], default: 'student' },
+  role: { type: String, enum: ['admin', 'hr', 'coordinator', 'student', 'tutor'], default: 'student' },
   timezone: { type: String, default: 'Asia/Kolkata' },
   resetOtp: { type: String },
   resetOtpExpiry: { type: Date },

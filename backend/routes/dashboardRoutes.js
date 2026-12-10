@@ -9,6 +9,7 @@ const Booking = require('../schemas/bookingSchema');
 const TutorStudentNote = require('../schemas/tutorStudentNoteSchema');
 const CoursePayment = require('../schemas/coursePaymentSchema');
 const AdminAvailability = require('../schemas/adminAvailabilitySchema');
+const Batch = require('../schemas/batchSchema');
 const { syncStudentWalletAndReferrals } = require('../utils/referralWalletHelper');
 const { validateAndNormalizePhone } = require('../utils/phoneValidator');
 const { sendVerificationSlotBookedEmail } = require('../utils/emailService');
@@ -80,6 +81,234 @@ const requireAdmin = (req, res, next) => {
     return res.status(401).json({ message: 'Invalid or expired authentication token' });
   }
 };
+
+const requireCoordinator = (req, res, next) => {
+  const authorization = req.headers.authorization || '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+  if (!token) {
+    return res.status(401).json({ message: 'Authentication is required' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded || typeof decoded === 'string' || decoded.role !== 'coordinator' || !decoded.userId) {
+      return res.status(403).json({ message: 'Only coordinators can access this dashboard' });
+    }
+    req.coordinatorUserId = decoded.userId;
+    return next();
+  } catch (err) {
+    return res.status(401).json({ message: 'Invalid or expired authentication token' });
+  }
+};
+
+const isValidWeeklySchedule = schedule => {
+  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  if (!Array.isArray(schedule) || schedule.length < 2) return false;
+  const uniqueSlots = new Set();
+  return schedule.every(slot => {
+    if (
+      !slot ||
+      !days.includes(slot.dayOfWeek) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime) ||
+      slot.startTime >= slot.endTime
+    ) return false;
+    const key = `${slot.dayOfWeek}-${slot.startTime}`;
+    if (uniqueSlots.has(key)) return false;
+    uniqueSlots.add(key);
+    return true;
+  });
+};
+
+router.get('/coordinator/overview', requireCoordinator, async (req, res) => {
+  try {
+    const [students, tutors, batches] = await Promise.all([
+      User.find({ role: 'student' })
+        .select('full_name email phone student_name student_class student_board student_state student_or_parent interested_subject subject_interests heard_about_us referralCode usedReferralCode marketingRefCode createdAt')
+        .sort({ createdAt: -1 })
+        .lean(),
+      Tutor.find()
+        .select('userId name photo verificationDocument category mode qualification rating reviewCount experience city pincode address googleMapsUrl googleMeetLink bio subjects languages classesTaught boardsTaught hourlyRate subjectRates status isVerified rejectionReason hearAboutUs featured timezone availableTimings availability demoSlots referralCode introVideo mediaGallery hasVideoFeature createdAt updatedAt')
+        .populate('userId', 'email phone timezone createdAt')
+        .sort({ createdAt: -1 })
+        .lean(),
+      Batch.find()
+        .select('title standard board subject isAllSubjectPackage packageSubjects description tutorId tutorName tutorEmail tutorPhone minStudents maxStudents pricing classesPerWeek classDurationMinutes schedule meetingLink status isEnabled startDate enrolledStudents createdAt')
+        .populate({
+          path: 'tutorId',
+          select: 'name status subjects category',
+          populate: { path: 'userId', select: 'email phone' }
+        })
+        .sort({ createdAt: -1 })
+        .lean()
+    ]);
+
+    return res.json({ students, tutors, groups: batches });
+  } catch (err) {
+    console.error('[Coordinator Dashboard] Failed to load overview:', err);
+    return res.status(500).json({ message: 'Unable to load coordinator dashboard' });
+  }
+});
+
+router.post('/coordinator/accounts', requireCoordinator, async (req, res) => {
+  try {
+    const fullName = typeof req.body?.full_name === 'string' ? req.body.full_name.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!fullName || !email || !password) {
+      return res.status(400).json({ message: 'Name, email, and password are required' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Please enter a valid email address' });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ message: 'Password must be at least 8 characters long' });
+    }
+    if (await User.exists({ email })) {
+      return res.status(409).json({ message: 'A user with this email address already exists' });
+    }
+
+    let phone = '';
+    if (typeof req.body.phone === 'string' && req.body.phone.trim()) {
+      const phoneCheck = validateAndNormalizePhone(req.body.phone);
+      if (!phoneCheck.valid) {
+        return res.status(400).json({ message: phoneCheck.error || 'Please enter a valid mobile number' });
+      }
+      phone = phoneCheck.normalized;
+    }
+
+    const student = await User.create({
+      full_name: fullName,
+      email,
+      password: await bcrypt.hash(password, 10),
+      phone,
+      role: 'student',
+      student_class: typeof req.body.student_class === 'string' ? req.body.student_class.trim() : '',
+      student_board: typeof req.body.student_board === 'string' ? req.body.student_board.trim() : '',
+      timezone: 'Asia/Kolkata'
+    });
+    const account = student.toObject();
+    delete account.password;
+    return res.status(201).json({ student: account });
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(409).json({ message: 'A user with this email address already exists' });
+    }
+    console.error('[Coordinator Dashboard] Student account creation failed:', err);
+    return res.status(500).json({ message: 'Unable to create student account' });
+  }
+});
+
+router.post('/coordinator/groups', requireCoordinator, async (req, res) => {
+  try {
+    const {
+      title,
+      standard,
+      board,
+      subject,
+      description = '',
+      tutorId,
+      monthlyFee,
+      minStudents = 3,
+      maxStudents = 5,
+      schedule,
+      startDate
+    } = req.body || {};
+    const cleanTitle = typeof title === 'string' ? title.trim() : '';
+    const cleanBoard = typeof board === 'string' ? board.trim() : '';
+    const cleanSubject = typeof subject === 'string' ? subject.trim() : '';
+    const fee = Number(monthlyFee);
+    const minimum = Number(minStudents);
+    const maximum = Number(maxStudents);
+    const allowedStandards = ['Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
+
+    if (!cleanTitle || !allowedStandards.includes(standard) || !cleanBoard || !cleanSubject) {
+      return res.status(400).json({ message: 'Group name, standard, board, and subject are required' });
+    }
+    if (!Number.isFinite(fee) || fee < 0 || !Number.isInteger(minimum) || !Number.isInteger(maximum) || minimum < 1 || maximum < minimum || maximum > 10) {
+      return res.status(400).json({ message: 'Enter valid pricing and student capacity values' });
+    }
+    if (!isValidWeeklySchedule(schedule)) {
+      return res.status(400).json({ message: 'Provide at least two valid, unique weekly class times' });
+    }
+
+    let tutorFields = {
+      tutorId: null,
+      tutorName: 'To be assigned',
+      tutorEmail: '',
+      tutorPhone: '',
+      tutorPhoto: ''
+    };
+    if (tutorId) {
+      if (!mongoose.Types.ObjectId.isValid(tutorId)) {
+        return res.status(400).json({ message: 'Select a valid tutor' });
+      }
+      const tutor = await Tutor.findOne({ _id: tutorId, status: 'approved' }).populate('userId', 'email phone');
+      if (!tutor) {
+        return res.status(400).json({ message: 'Select an approved tutor' });
+      }
+      tutorFields = {
+        tutorId: tutor._id,
+        tutorName: tutor.name,
+        tutorEmail: tutor.userId?.email || '',
+        tutorPhone: tutor.userId?.phone || '',
+        tutorPhoto: tutor.photo || ''
+      };
+    }
+
+    const parsedStartDate = startDate ? new Date(startDate) : new Date();
+    if (Number.isNaN(parsedStartDate.getTime())) {
+      return res.status(400).json({ message: 'Enter a valid group start date' });
+    }
+    const sessions = [];
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    for (let dayOffset = 0; dayOffset < 28; dayOffset += 1) {
+      const date = new Date(parsedStartDate);
+      date.setDate(parsedStartDate.getDate() + dayOffset);
+      const matchedSlots = schedule.filter(slot => slot.dayOfWeek === dayNames[date.getDay()]);
+      matchedSlots.forEach(slot => {
+        const dateString = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        sessions.push({
+          sessionNumber: sessions.length + 1,
+          date: dateString,
+          dayOfWeek: slot.dayOfWeek,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          topic: `Session ${sessions.length + 1} - ${cleanSubject}`,
+          status: 'scheduled'
+        });
+      });
+    }
+
+    const group = await Batch.create({
+      title: cleanTitle,
+      standard,
+      board: cleanBoard,
+      subject: cleanSubject,
+      description: typeof description === 'string' ? description.trim() : '',
+      ...tutorFields,
+      minStudents: minimum,
+      maxStudents: maximum,
+      classesPerWeek: schedule.length,
+      pricing: { monthlyFee: fee, currency: 'INR' },
+      schedule: schedule.map(slot => ({
+        dayOfWeek: slot.dayOfWeek,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        timezone: 'Asia/Kolkata'
+      })),
+      startDate: parsedStartDate,
+      sessions,
+      status: 'published',
+      createdBy: req.coordinatorUserId
+    });
+    return res.status(201).json({ group });
+  } catch (err) {
+    console.error('[Coordinator Dashboard] Group creation failed:', err);
+    return res.status(500).json({ message: 'Unable to create group' });
+  }
+});
 
 // /api/dashboard/admin
 router.get('/admin', async (req, res) => {

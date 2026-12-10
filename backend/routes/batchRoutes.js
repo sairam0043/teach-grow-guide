@@ -57,6 +57,7 @@ router.get('/', async (req, res) => {
       subject,
       isAllSubjectPackage,
       status = 'published,active',
+      includeDisabled,
       search,
       tutorId
     } = req.query;
@@ -68,6 +69,7 @@ router.get('/', async (req, res) => {
       const statuses = status.split(',').map(s => s.trim());
       query.status = { $in: statuses };
     }
+    if (includeDisabled !== 'true') query.isEnabled = { $ne: false };
 
     if (standard) query.standard = standard;
     if (board && board !== 'all') query.board = new RegExp(`^${board}$`, 'i');
@@ -147,6 +149,12 @@ router.post('/', async (req, res) => {
       startDate,
       minStudents = 3,
       maxStudents = 5,
+      isEnabled = true,
+      isTutorEnabled = true,
+      isMonthlyFeeEnabled = true,
+      isDiscountedFeeEnabled = true,
+      isMinStudentsEnabled = true,
+      isMaxStudentsEnabled = true,
       status = 'published'
     } = req.body;
 
@@ -156,6 +164,9 @@ router.post('/', async (req, res) => {
 
     if (!pricing || typeof pricing.monthlyFee !== 'number' || pricing.monthlyFee < 0) {
       return res.status(400).json({ message: 'Valid monthly subscription fee is required.' });
+    }
+    if (!isDiscountedFeeEnabled && Number(pricing.discountedFee) > 0) {
+      return res.status(400).json({ message: 'Clear the discounted fee before disabling it.' });
     }
 
     if (!isValidWeeklySchedule(schedule)) {
@@ -244,6 +255,12 @@ router.post('/', async (req, res) => {
       })),
       meetingLink: req.body.meetingLink || meetingLink || '',
       status,
+      isEnabled,
+      isTutorEnabled,
+      isMonthlyFeeEnabled,
+      isDiscountedFeeEnabled,
+      isMinStudentsEnabled,
+      isMaxStudentsEnabled,
       startDate: startDate ? new Date(startDate) : new Date(),
       sessions: generatedSessions
     });
@@ -280,6 +297,15 @@ router.put('/:id', async (req, res) => {
         message: 'A batch must have at least 2 unique scheduled classes per week with valid days and times.'
       });
     }
+    const isDiscountedFeeEnabled = req.body.isDiscountedFeeEnabled === undefined
+      ? batch.isDiscountedFeeEnabled !== false
+      : req.body.isDiscountedFeeEnabled !== false;
+    const discountedFee = req.body.pricing?.discountedFee !== undefined
+      ? req.body.pricing.discountedFee
+      : batch.pricing.discountedFee;
+    if (!isDiscountedFeeEnabled && Number(discountedFee) > 0) {
+      return res.status(400).json({ message: 'Clear the discounted fee before disabling it.' });
+    }
 
     const allowedUpdates = [
       'title',
@@ -291,10 +317,16 @@ router.put('/:id', async (req, res) => {
       'description',
       'minStudents',
       'maxStudents',
+      'isTutorEnabled',
+      'isMinStudentsEnabled',
+      'isMaxStudentsEnabled',
       'pricing',
       'schedule',
       'meetingLink',
       'status',
+      'isEnabled',
+      'isMonthlyFeeEnabled',
+      'isDiscountedFeeEnabled',
       'startDate',
       'endDate'
     ];
@@ -475,14 +507,18 @@ router.post('/:id/create-order', async (req, res) => {
     const activeCount = batch.enrolledStudents.filter(s => s.subscriptionStatus === 'active').length;
     if (activeCount >= batch.maxStudents && !isRenewal) {
       return res.status(400).json({
-        message: `This batch is currently full (${batch.maxStudents}/${batch.maxStudents} seats occupied). Would you like to join the waitlist?`,
+        message: batch.isMaxStudentsEnabled === false
+          ? 'This batch is currently full. Would you like to join the waitlist?'
+          : `This batch is currently full (${batch.maxStudents}/${batch.maxStudents} seats occupied). Would you like to join the waitlist?`,
         isFull: true,
         canJoinWaitlist: true
       });
     }
 
     // Monthly Fee in INR
-    const monthlyFee = batch.pricing.discountedFee || batch.pricing.monthlyFee;
+    const monthlyFee = batch.isDiscountedFeeEnabled !== false && batch.pricing.discountedFee
+      ? batch.pricing.discountedFee
+      : batch.pricing.monthlyFee;
     const currency = batch.pricing.currency || 'INR';
 
     let orderData;
@@ -605,7 +641,9 @@ router.post('/:id/verify-payment', async (req, res) => {
       }
     }
 
-    const monthlyFee = batch.pricing.discountedFee || batch.pricing.monthlyFee;
+    const monthlyFee = batch.isDiscountedFeeEnabled !== false && batch.pricing.discountedFee
+      ? batch.pricing.discountedFee
+      : batch.pricing.monthlyFee;
     const now = new Date();
     const periodEnd = new Date(now);
     periodEnd.setDate(periodEnd.getDate() + 30);

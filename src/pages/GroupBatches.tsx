@@ -108,7 +108,7 @@ export const GroupBatches = () => {
         batch.title?.toLowerCase().includes(search.toLowerCase()) ||
         batch.subject?.toLowerCase().includes(search.toLowerCase()) ||
         batch.standard?.toLowerCase().includes(search.toLowerCase()) ||
-        batch.tutorName?.toLowerCase().includes(search.toLowerCase());
+        (batch.isTutorEnabled !== false && batch.tutorName?.toLowerCase().includes(search.toLowerCase()));
 
       return matchesStandard && matchesBoard && matchesPackage && matchesSearch;
     });
@@ -278,12 +278,12 @@ export const GroupBatches = () => {
             Group Batch Classes for <span className="bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 bg-clip-text text-transparent">8th to 12th Standards</span>
           </h1>
           <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto leading-relaxed">
-            Collaborative, interactive classes with guaranteed small batches of 3–5 students. At least <strong>2 classes per week</strong>, <strong>60 minutes each</strong>, scheduled to fit each batch and led by verified top-tier educators on affordable monthly subscription plans.
+            Collaborative, interactive group classes with at least <strong>2 classes per week</strong>, <strong>60 minutes each</strong>, scheduled to fit each batch and led by verified top-tier educators on affordable monthly subscription plans.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-6 pt-4 text-xs font-semibold text-muted-foreground">
             <span className="flex items-center gap-1.5 text-foreground">
-              <CheckCircle className="h-4 w-4 text-emerald-500" /> Max 5 Students / Batch
+              <CheckCircle className="h-4 w-4 text-emerald-500" /> Small Group Classes
             </span>
             <span className="flex items-center gap-1.5 text-foreground">
               <CheckCircle className="h-4 w-4 text-emerald-500" /> 2+ Classes Weekly (60 Min Each)
@@ -395,7 +395,10 @@ export const GroupBatches = () => {
               const isFull = activeCount >= batch.maxStudents;
               const hasQuorum = activeCount >= batch.minStudents;
               const seatsLeft = Math.max(0, batch.maxStudents - activeCount);
-              const fee = batch.pricing?.discountedFee || batch.pricing?.monthlyFee;
+              const isDiscountedFeeEnabled = batch.isDiscountedFeeEnabled !== false;
+              const fee = isDiscountedFeeEnabled && batch.pricing?.discountedFee
+                ? batch.pricing.discountedFee
+                : batch.pricing?.monthlyFee;
 
               return (
                 <Card
@@ -434,19 +437,21 @@ export const GroupBatches = () => {
 
                   <CardContent className="p-5 flex-1 space-y-4 text-xs">
                     {/* Tutor info */}
-                    <div className="flex items-center gap-3 p-3 bg-secondary/15 rounded-xl border border-border/50">
-                      <img
-                        src={resolveAssetUrl(batch.tutorPhoto) || `https://ui-avatars.com/api/?name=${encodeURIComponent(batch.tutorName || "Tutor")}&background=random`}
-                        alt={batch.tutorName || "Tutor"}
-                        className="h-10 w-10 rounded-xl object-cover border shadow-xs"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="font-bold text-foreground text-xs truncate">{batch.tutorName || "Assigned Tutor"}</p>
-                        <p className="text-[11px] text-muted-foreground flex items-center gap-1">
-                          <ShieldCheck className="h-3 w-3 text-emerald-600" /> Verified Cuvasol Educator
-                        </p>
+                    {batch.isTutorEnabled !== false && (
+                      <div className="flex items-center gap-3 p-3 bg-secondary/15 rounded-xl border border-border/50">
+                        <img
+                          src={resolveAssetUrl(batch.tutorPhoto) || `https://ui-avatars.com/api/?name=${encodeURIComponent(batch.tutorName || "Tutor")}&background=random`}
+                          alt={batch.tutorName || "Tutor"}
+                          className="h-10 w-10 rounded-xl object-cover border shadow-xs"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <p className="font-bold text-foreground text-xs truncate">{batch.tutorName || "Assigned Tutor"}</p>
+                          <p className="text-[11px] text-muted-foreground flex items-center gap-1">
+                            <ShieldCheck className="h-3 w-3 text-emerald-600" /> Verified Cuvasol Educator
+                          </p>
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {/* Weekly schedule */}
                     <div className="space-y-1.5 p-3 rounded-xl bg-purple-500/5 border border-purple-500/15">
@@ -466,38 +471,42 @@ export const GroupBatches = () => {
                       </div>
                     </div>
 
-                    {/* Capacity & Quorum status bar */}
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between items-center text-[11px]">
-                        <span className="font-bold text-foreground">
-                          {isFull ? (
-                            <span className="text-rose-600">Batch Full (5/5 Seats)</span>
-                          ) : (
-                            <span>{activeCount} of {batch.maxStudents} Seats Filled ({seatsLeft} left)</span>
+                    {(batch.isMinStudentsEnabled !== false || batch.isMaxStudentsEnabled !== false) && (
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between items-center text-[11px]">
+                          {batch.isMaxStudentsEnabled !== false && (
+                            <span className="font-bold text-foreground">
+                              {isFull ? (
+                                <span className="text-rose-600">Batch Full ({batch.maxStudents}/{batch.maxStudents} Seats)</span>
+                              ) : (
+                                <span>{activeCount} of {batch.maxStudents} Seats Filled ({seatsLeft} left)</span>
+                              )}
+                            </span>
                           )}
-                        </span>
-                        {hasQuorum ? (
-                          <span className="text-[10px] font-bold text-emerald-600">✓ Quorum Met (≥3)</span>
-                        ) : (
-                          <span className="text-[10px] font-semibold text-amber-600">Needs {batch.minStudents - activeCount} to start</span>
+                          {batch.isMinStudentsEnabled !== false && (hasQuorum ? (
+                            <span className="text-[10px] font-bold text-emerald-600">✓ Quorum Met (≥{batch.minStudents})</span>
+                          ) : (
+                            <span className="text-[10px] font-semibold text-amber-600">Needs {batch.minStudents - activeCount} to start</span>
+                          ))}
+                        </div>
+                        {batch.isMaxStudentsEnabled !== false && (
+                          <div className="grid grid-cols-5 gap-1 h-2 rounded-full overflow-hidden bg-secondary">
+                            {Array.from({ length: 5 }).map((_, i) => (
+                              <div
+                                key={i}
+                                className={`h-full rounded-sm transition-all ${
+                                  i < activeCount
+                                    ? i >= 3
+                                      ? "bg-purple-600"
+                                      : "bg-emerald-500"
+                                    : "bg-muted-foreground/15"
+                                }`}
+                              />
+                            ))}
+                          </div>
                         )}
                       </div>
-                      {/* Visual 5-segment bar */}
-                      <div className="grid grid-cols-5 gap-1 h-2 rounded-full overflow-hidden bg-secondary">
-                        {Array.from({ length: 5 }).map((_, i) => (
-                          <div
-                            key={i}
-                            className={`h-full rounded-sm transition-all ${
-                              i < activeCount
-                                ? i >= 3
-                                  ? "bg-purple-600"
-                                  : "bg-emerald-500"
-                                : "bg-muted-foreground/15"
-                            }`}
-                          />
-                        ))}
-                      </div>
-                    </div>
+                    )}
 
                     {/* Description preview */}
                     {batch.description && (
@@ -514,7 +523,7 @@ export const GroupBatches = () => {
                         <span className="text-2xl font-black text-foreground">₹{fee.toLocaleString()}</span>
                         <span className="text-xs text-muted-foreground font-semibold">/ month</span>
                       </div>
-                      {batch.pricing?.discountedFee && (
+                      {isDiscountedFeeEnabled && batch.pricing?.discountedFee && (
                         <span className="text-[10px] text-muted-foreground line-through">
                           ₹{batch.pricing.monthlyFee.toLocaleString()}
                         </span>
@@ -579,14 +588,18 @@ export const GroupBatches = () => {
                     <span>Classes per week:</span>
                     <span className="font-bold text-foreground">2 Classes (60 Minutes each)</span>
                   </div>
-                  <div className="flex justify-between text-muted-foreground">
-                    <span>Assigned Tutor:</span>
-                    <span className="font-bold text-foreground">{selectedBatchForEnroll.tutorName || "Tutor"}</span>
-                  </div>
+                  {selectedBatchForEnroll.isTutorEnabled !== false && (
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Assigned Tutor:</span>
+                      <span className="font-bold text-foreground">{selectedBatchForEnroll.tutorName || "Tutor"}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-muted-foreground">
                     <span>Monthly Fee (30 Days):</span>
                     <span className="font-extrabold text-sm text-purple-600">
-                      ₹{(selectedBatchForEnroll.pricing?.discountedFee || selectedBatchForEnroll.pricing?.monthlyFee).toLocaleString()}
+                      ₹{(selectedBatchForEnroll.isDiscountedFeeEnabled !== false && selectedBatchForEnroll.pricing?.discountedFee
+                        ? selectedBatchForEnroll.pricing.discountedFee
+                        : selectedBatchForEnroll.pricing?.monthlyFee).toLocaleString()}
                     </span>
                   </div>
                 </div>
@@ -629,7 +642,9 @@ export const GroupBatches = () => {
                 </p>
                 <ul className="list-disc list-inside space-y-0.5 pl-1">
                   <li>2 live interactive 60-min sessions per week with your tutor</li>
-                  <li>Max 5 students for guaranteed personal attention</li>
+                  {selectedBatchForEnroll.isMaxStudentsEnabled !== false && (
+                    <li>Max {selectedBatchForEnroll.maxStudents} students for guaranteed personal attention</li>
+                  )}
                   <li>Live Google Meet classroom access & meeting links</li>
                   <li>Full study materials, notes, and attendance tracking</li>
                 </ul>
@@ -644,7 +659,9 @@ export const GroupBatches = () => {
                   disabled={isProcessingPayment || !studentPhone.trim()}
                   className="bg-purple-600 hover:bg-purple-700 text-white font-bold"
                 >
-                  {isProcessingPayment ? "Connecting..." : `Pay ₹${(selectedBatchForEnroll.pricing?.discountedFee || selectedBatchForEnroll.pricing?.monthlyFee).toLocaleString()} & Enroll`}
+                  {isProcessingPayment ? "Connecting..." : `Pay ₹${(selectedBatchForEnroll.isDiscountedFeeEnabled !== false && selectedBatchForEnroll.pricing?.discountedFee
+                    ? selectedBatchForEnroll.pricing.discountedFee
+                    : selectedBatchForEnroll.pricing?.monthlyFee).toLocaleString()} & Enroll`}
                 </Button>
               </DialogFooter>
             </div>
@@ -661,7 +678,9 @@ export const GroupBatches = () => {
               Join Batch Waitlist
             </DialogTitle>
             <DialogDescription>
-              This batch is currently full (5/5 seats occupied). Join the priority queue to be notified as soon as a seat becomes available.
+              {selectedBatchForWaitlist?.isMaxStudentsEnabled === false
+                ? "This batch is currently full. Join the priority queue to be notified as soon as a seat becomes available."
+                : `This batch is currently full (${selectedBatchForWaitlist?.maxStudents}/${selectedBatchForWaitlist?.maxStudents} seats occupied). Join the priority queue to be notified as soon as a seat becomes available.`}
             </DialogDescription>
           </DialogHeader>
 

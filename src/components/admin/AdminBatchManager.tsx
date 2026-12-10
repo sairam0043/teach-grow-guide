@@ -23,7 +23,9 @@ import {
   Tag,
   GraduationCap,
   Layers,
-  ArrowRight
+  ArrowRight,
+  Power,
+  PowerOff
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,6 +77,12 @@ interface BatchFormData {
   maxStudents: number;
   meetingLink: string;
   status: string;
+  isEnabled: boolean;
+  isTutorEnabled: boolean;
+  isMonthlyFeeEnabled: boolean;
+  isDiscountedFeeEnabled: boolean;
+  isMinStudentsEnabled: boolean;
+  isMaxStudentsEnabled: boolean;
   schedule: ScheduleSlot[];
 }
 
@@ -103,6 +111,12 @@ interface Batch {
   schedule: ScheduleSlot[];
   meetingLink?: string;
   status: "draft" | "published" | "active" | "completed" | "cancelled";
+  isEnabled?: boolean;
+  isTutorEnabled?: boolean;
+  isMonthlyFeeEnabled?: boolean;
+  isDiscountedFeeEnabled?: boolean;
+  isMinStudentsEnabled?: boolean;
+  isMaxStudentsEnabled?: boolean;
   enrolledStudents: Array<{
     _id: string;
     studentId: string;
@@ -136,10 +150,47 @@ interface Batch {
   createdAt: string;
 }
 
+interface FieldAvailabilityButtonsProps {
+  isEnabled: boolean;
+  onChange: (isEnabled: boolean) => void;
+  disableDisabled?: boolean;
+}
+
+const FieldAvailabilityButtons: React.FC<FieldAvailabilityButtonsProps> = ({
+  isEnabled,
+  onChange,
+  disableDisabled = false
+}) => (
+  <div className="flex items-center gap-1">
+    <Button
+      type="button"
+      size="sm"
+      variant={isEnabled ? "default" : "outline"}
+      aria-pressed={isEnabled}
+      onClick={() => onChange(true)}
+      className="h-7 px-2 text-[10px]"
+    >
+      Enable
+    </Button>
+    <Button
+      type="button"
+      size="sm"
+      variant={isEnabled ? "outline" : "destructive"}
+      aria-pressed={!isEnabled}
+      onClick={() => onChange(false)}
+      disabled={disableDisabled}
+      className="h-7 px-2 text-[10px]"
+    >
+      Disable
+    </Button>
+  </div>
+);
+
 export const AdminBatchManager: React.FC = () => {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [approvedTutors, setApprovedTutors] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [togglingBatchId, setTogglingBatchId] = useState<string | null>(null);
   const [search, setSearch] = useState<string>("");
   const [filterStandard, setFilterStandard] = useState<string>("all");
   const [filterBoard, setFilterBoard] = useState<string>("all");
@@ -165,6 +216,12 @@ export const AdminBatchManager: React.FC = () => {
     maxStudents: 5,
     meetingLink: "",
     status: "published",
+    isEnabled: true,
+    isTutorEnabled: true,
+    isMonthlyFeeEnabled: true,
+    isDiscountedFeeEnabled: true,
+    isMinStudentsEnabled: true,
+    isMaxStudentsEnabled: true,
     schedule: [
       { dayOfWeek: "Tuesday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" },
       { dayOfWeek: "Thursday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" }
@@ -193,7 +250,7 @@ export const AdminBatchManager: React.FC = () => {
   const fetchBatches = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API_URL}/batches?status=all`);
+      const res = await axios.get(`${API_URL}/batches?status=all&includeDisabled=true`);
       setBatches(Array.isArray(res.data) ? res.data : []);
     } catch (err: any) {
       console.error("Failed to fetch batches:", err);
@@ -243,6 +300,12 @@ export const AdminBatchManager: React.FC = () => {
       maxStudents: 5,
       meetingLink: "",
       status: "published",
+      isEnabled: true,
+      isTutorEnabled: true,
+      isMonthlyFeeEnabled: true,
+      isDiscountedFeeEnabled: true,
+      isMinStudentsEnabled: true,
+      isMaxStudentsEnabled: true,
       schedule: [
         { dayOfWeek: "Tuesday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" },
         { dayOfWeek: "Thursday", startTime: "18:00", endTime: "19:00", timezone: "Asia/Kolkata" }
@@ -275,6 +338,12 @@ export const AdminBatchManager: React.FC = () => {
       maxStudents: batch.maxStudents || 5,
       meetingLink: batch.meetingLink || "",
       status: batch.status || "published",
+      isEnabled: batch.isEnabled !== false,
+      isTutorEnabled: batch.isTutorEnabled !== false,
+      isMonthlyFeeEnabled: batch.isMonthlyFeeEnabled !== false,
+      isDiscountedFeeEnabled: batch.isDiscountedFeeEnabled !== false,
+      isMinStudentsEnabled: batch.isMinStudentsEnabled !== false,
+      isMaxStudentsEnabled: batch.isMaxStudentsEnabled !== false,
       schedule: schedule.map(slot => ({ ...slot }))
     });
     setIsFormOpen(true);
@@ -325,7 +394,13 @@ export const AdminBatchManager: React.FC = () => {
       meetingLink: formData.meetingLink.trim(),
       minStudents: Number(formData.minStudents) || 3,
       maxStudents: Number(formData.maxStudents) || 5,
-      status: formData.status
+      status: formData.status,
+      isEnabled: formData.isEnabled,
+      isTutorEnabled: formData.isTutorEnabled,
+      isMonthlyFeeEnabled: formData.isMonthlyFeeEnabled,
+      isDiscountedFeeEnabled: formData.isDiscountedFeeEnabled,
+      isMinStudentsEnabled: formData.isMinStudentsEnabled,
+      isMaxStudentsEnabled: formData.isMaxStudentsEnabled
     };
 
     setFormSubmitting(true);
@@ -335,7 +410,7 @@ export const AdminBatchManager: React.FC = () => {
         toast.success("Batch updated successfully!");
       } else {
         await axios.post(`${API_URL}/batches`, payload);
-        toast.success("New group batch published successfully!");
+        toast.success("New group batch created successfully!");
       }
       setIsFormOpen(false);
       fetchBatches();
@@ -355,6 +430,26 @@ export const AdminBatchManager: React.FC = () => {
       fetchBatches();
     } catch (err: any) {
       toast.error(err.response?.data?.message || "Failed to delete batch");
+    }
+  };
+
+  const handleToggleBatch = async (batch: Batch) => {
+    const isEnabled = batch.isEnabled === false;
+    setTogglingBatchId(batch._id);
+    try {
+      await axios.put(`${API_URL}/batches/${batch._id}`, { isEnabled });
+      setBatches(current =>
+        current.map(item => item._id === batch._id ? { ...item, isEnabled } : item)
+      );
+      toast.success(`Batch ${isEnabled ? "enabled" : "disabled"} successfully.`);
+    } catch (err: unknown) {
+      console.error("Failed to update batch availability:", err);
+      const message = axios.isAxiosError<{ message?: string }>(err)
+        ? err.response?.data?.message
+        : undefined;
+      toast.error(message || "Failed to update batch availability");
+    } finally {
+      setTogglingBatchId(null);
     }
   };
 
@@ -778,6 +873,20 @@ export const AdminBatchManager: React.FC = () => {
                             <Button
                               size="sm"
                               variant="outline"
+                              onClick={() => handleToggleBatch(batch)}
+                              disabled={togglingBatchId !== null}
+                              title={batch.isEnabled === false ? "Enable Batch" : "Disable Batch"}
+                              className="h-8 px-2 text-xs font-semibold gap-1"
+                            >
+                              {batch.isEnabled === false ? (
+                                <><Power className="h-3.5 w-3.5" /> Enable</>
+                              ) : (
+                                <><PowerOff className="h-3.5 w-3.5" /> Disable</>
+                              )}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
                               onClick={() => openRoster(batch)}
                               title="View Roster & Waitlist"
                               className="h-8 px-2 text-xs font-semibold gap-1 text-purple-700 dark:text-purple-300 border-purple-300 hover:bg-purple-50"
@@ -1026,9 +1135,16 @@ export const AdminBatchManager: React.FC = () => {
             {/* Assigned Tutor and Google Meet */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="font-bold">Assign Approved Tutor</Label>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Label className="font-bold">Assign Approved Tutor</Label>
+                  <FieldAvailabilityButtons
+                    isEnabled={formData.isTutorEnabled}
+                    onChange={isTutorEnabled => setFormData({ ...formData, isTutorEnabled })}
+                  />
+                </div>
                 <Select
                   value={formData.tutorId}
+                  disabled={!formData.isTutorEnabled}
                   onValueChange={v => {
                     const tutor = approvedTutors.find(t => t.id === v || t._id === v);
                     setFormData({
@@ -1068,46 +1184,79 @@ export const AdminBatchManager: React.FC = () => {
             {/* Pricing & Capacity */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="space-y-1.5">
-                <Label className="font-bold">Monthly Fee (₹) *</Label>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Label className="font-bold">Monthly Fee (₹) *</Label>
+                  <FieldAvailabilityButtons
+                    isEnabled={formData.isMonthlyFeeEnabled}
+                    onChange={isMonthlyFeeEnabled => setFormData({ ...formData, isMonthlyFeeEnabled })}
+                  />
+                </div>
                 <Input
                   type="number"
                   min="1"
                   value={formData.monthlyFee}
                   onChange={e => setFormData({ ...formData, monthlyFee: Number(e.target.value) })}
+                  disabled={!formData.isMonthlyFeeEnabled}
                   required
                   className="text-xs"
                 />
+                <p className="text-[10px] text-muted-foreground">Required and always shown to students.</p>
               </div>
               <div className="space-y-1.5">
-                <Label className="font-bold">Discounted (₹)</Label>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Label className="font-bold">Discounted (₹)</Label>
+                  <FieldAvailabilityButtons
+                    isEnabled={formData.isDiscountedFeeEnabled}
+                    onChange={isDiscountedFeeEnabled => setFormData({ ...formData, isDiscountedFeeEnabled })}
+                    disableDisabled={Number(formData.discountedFee) > 0}
+                  />
+                </div>
                 <Input
                   type="number"
                   min="0"
                   value={formData.discountedFee || ""}
                   onChange={e => setFormData({ ...formData, discountedFee: Number(e.target.value) })}
+                  disabled={!formData.isDiscountedFeeEnabled}
                   placeholder="Optional"
                   className="text-xs"
                 />
+                {Number(formData.discountedFee) > 0 && (
+                  <p className="text-[10px] text-muted-foreground">Clear the discount amount before disabling it.</p>
+                )}
               </div>
               <div className="space-y-1.5">
-                <Label className="font-bold">Min Students (3)</Label>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Label className="font-bold">Min Students (3)</Label>
+                  <FieldAvailabilityButtons
+                    isEnabled={formData.isMinStudentsEnabled}
+                    onChange={isMinStudentsEnabled => setFormData({ ...formData, isMinStudentsEnabled })}
+                  />
+                </div>
                 <Input
                   type="number"
                   min="1"
                   max="5"
                   value={formData.minStudents}
                   onChange={e => setFormData({ ...formData, minStudents: Number(e.target.value) })}
+                  disabled={!formData.isMinStudentsEnabled}
                   className="text-xs"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="font-bold">Max Students (5)</Label>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Label className="font-bold">Max Students (5)</Label>
+                  <FieldAvailabilityButtons
+                    isEnabled={formData.isMaxStudentsEnabled}
+                    onChange={isMaxStudentsEnabled => setFormData({ ...formData, isMaxStudentsEnabled })}
+                  />
+                </div>
                 <Input
                   type="number"
                   min="3"
                   max="10"
                   value={formData.maxStudents}
                   onChange={e => setFormData({ ...formData, maxStudents: Number(e.target.value) })}
+                  disabled={!formData.isMaxStudentsEnabled}
                   className="text-xs"
                 />
               </div>
@@ -1125,8 +1274,8 @@ export const AdminBatchManager: React.FC = () => {
               />
             </div>
 
-            <div className="flex items-center justify-between pt-2">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
                 <Label className="font-bold">Publishing Status:</Label>
                 <Select value={formData.status} onValueChange={v => setFormData({ ...formData, status: v })}>
                   <SelectTrigger className="w-[130px] h-8 text-xs bg-background">
@@ -1139,6 +1288,25 @@ export const AdminBatchManager: React.FC = () => {
                     <SelectItem value="cancelled">Cancelled</SelectItem>
                   </SelectContent>
                 </Select>
+                <Label className="ml-2 font-bold">Availability:</Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={formData.isEnabled ? "default" : "outline"}
+                  aria-pressed={formData.isEnabled}
+                  onClick={() => setFormData({ ...formData, isEnabled: true })}
+                >
+                  Enable
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={formData.isEnabled ? "outline" : "destructive"}
+                  aria-pressed={!formData.isEnabled}
+                  onClick={() => setFormData({ ...formData, isEnabled: false })}
+                >
+                  Disable
+                </Button>
               </div>
 
               <DialogFooter className="gap-2 sm:gap-0">

@@ -14,7 +14,7 @@ interface UserInfo {
   student_or_parent?: string;
   interested_subject?: string;
   subject_interests?: string[];
-  role: 'admin' | 'hr' | 'student' | 'tutor';
+  role: 'admin' | 'hr' | 'coordinator' | 'student' | 'tutor';
   [key: string]: any;
 }
 
