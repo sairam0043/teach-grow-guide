@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Video, CalendarCheck, MessageSquare } from "lucide-react";
 import ConsultationModal from "./ConsultationModal";
+import WhatsAppConsultationButton from "@/components/consultation/WhatsAppConsultationButton";
 
 export default function ChooseOptionSection() {
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -87,7 +88,7 @@ export default function ChooseOptionSection() {
               </div>
 
               {/* Button Action */}
-              <div>
+              <div className="flex flex-wrap gap-3">
                 {item.onClick ? (
                   <button
                     onClick={item.onClick}
@@ -102,6 +103,9 @@ export default function ChooseOptionSection() {
                   >
                     {item.buttonText}
                   </Link>
+                )}
+                {item.id === "consultation" && (
+                  <WhatsAppConsultationButton className="rounded-full px-6 py-2.5" />
                 )}
               </div>
             </motion.div>

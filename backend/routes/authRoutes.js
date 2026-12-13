@@ -51,25 +51,51 @@ if (isProduction && !process.env.JWT_SECRET) {
 }
 const JWT_SECRET = process.env.JWT_SECRET || 'teachgrow_jwt_secret_key';
 
-// Mock transporter for development (Logs OTP to console if no SMTP configured)
+const SMTP_HOST = process.env.SMTP_HOST || 'smtp-relay.sendinblue.com';
+const SMTP_PORT = Number(process.env.SMTP_PORT) || 587;
+const SMTP_USER = (process.env.SMTP_USER || '').trim();
+const SMTP_PASS = (process.env.SMTP_PASS || '').replace(/[\s\n\r]+/g, '').trim();
+
+const parseFromAddress = (fromStr) => {
+  if (!fromStr) return { name: 'Cuvasol Support', address: 'support@cuvasol.com' };
+  let clean = String(fromStr).trim();
+  while ((clean.startsWith('"') && clean.endsWith('"')) || (clean.startsWith("'") && clean.endsWith("'"))) {
+    clean = clean.slice(1, -1).trim();
+  }
+  const match = clean.match(/^(.*?)(?:<([^>]+)>)?$/);
+  if (match) {
+    const rawName = (match[1] || '').replace(/["']/g, '').trim();
+    const rawEmail = (match[2] || (rawName.includes('@') ? rawName : '')).trim();
+    if (rawEmail) {
+      return {
+        name: rawName && rawName !== rawEmail ? rawName : 'Cuvasol Support',
+        address: rawEmail
+      };
+    }
+  }
+  return { name: 'Cuvasol Support', address: clean && clean.includes('@') ? clean : 'support@cuvasol.com' };
+};
+
+const DEFAULT_SENDER = parseFromAddress(process.env.EMAIL_FROM);
+
 console.log('[Transporter] Initializing with:', {
-  host: process.env.SMTP_HOST || 'smtp.ethereal.email',
-  port: process.env.SMTP_PORT ? Number(process.env.SMTP_PORT) : 587,
-  user: process.env.SMTP_USER || 'dummy',
-  pass: process.env.SMTP_PASS ? 'SET (length: ' + process.env.SMTP_PASS.length + ')' : 'NOT_SET'
+  host: SMTP_HOST,
+  port: SMTP_PORT,
+  user: SMTP_USER,
+  pass: 'SET (length: ' + SMTP_PASS.length + ')'
 });
 
 const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST || 'smtp.ethereal.email',
-  port: process.env.SMTP_PORT ? Number(process.env.SMTP_PORT) : 587,
-  secure: process.env.SMTP_PORT == 465, // true for 465, false for other ports
+  host: SMTP_HOST,
+  port: SMTP_PORT,
+  secure: SMTP_PORT === 465,
   auth: {
-    user: (process.env.SMTP_USER || 'dummy').trim(),
-    pass: (process.env.SMTP_PASS || 'dummy').replace(/[\s\n\r]+/g, '').trim(),
+    user: SMTP_USER,
+    pass: SMTP_PASS,
   },
-  connectionTimeout: 10000, // 10 seconds
-  greetingTimeout: 10000,
-  socketTimeout: 15000,
+  connectionTimeout: 15000,
+  greetingTimeout: 15000,
+  socketTimeout: 20000,
 });
 
 // Verify transporter on startup
@@ -113,7 +139,7 @@ router.post('/send-signup-otp', async (req, res) => {
       console.log(`[DEVELOPMENT] EMAIL VERIFICATION OTP FOR ${email}: ${otp}`);
 
       await transporter.sendMail({
-        from: process.env.EMAIL_FROM || '"Cuvasol Support" <noreply@cuvasoltutor.com>',
+        from: DEFAULT_SENDER,
         to: email,
         subject: 'Email Verification OTP - Cuvasol',
         text: `Your OTP for email verification is: ${otp}. It is valid for 15 minutes.`,
@@ -228,7 +254,11 @@ router.post('/validate-referral', async (req, res) => {
 
 router.post('/register', async (req, res) => {
   try {
-    const { email, password, full_name, phone, role, availableTimings, timezone, student_class, studentClass, student_or_parent, studentOrParent, student_name, studentName, interested_subject, interestedSubject, subject, subject_interests, subjectInterests, heard_about_us, heardAboutUs, referredBy, otp, ...tutorData } = req.body;
+    const { email, password, full_name, phone, role, availableTimings, timezone, student_class, studentClass, student_board, studentBoard, student_state, studentState, student_or_parent, studentOrParent, student_name, studentName, interested_subject, interestedSubject, subject, subject_interests, subjectInterests, heard_about_us, heardAboutUs, referredBy, otp, ...tutorData } = req.body;
+
+    if (!['student', 'tutor'].includes(role)) {
+      return res.status(400).json({ message: 'Only student and tutor accounts can register here.' });
+    }
 
     // Validate phone number (Supports India & International mobile numbers)
     const phoneCheck = validateAndNormalizePhone(phone);
@@ -334,6 +364,8 @@ router.post('/register', async (req, res) => {
       full_name, 
       phone: cleanPhone, 
       student_class: student_class || studentClass,
+      student_board: student_board || studentBoard,
+      student_state: student_state || studentState,
       student_or_parent: student_or_parent || studentOrParent || 'Student',
       student_name: student_name || studentName,
       interested_subject: interested_subject || interestedSubject || subject || '',
@@ -484,7 +516,7 @@ router.post('/register', async (req, res) => {
       try {
         console.log(`[Auth] Attempting to send welcome email to student: ${email}`);
         await transporter.sendMail({
-          from: process.env.EMAIL_FROM || '"Cuvasol Support" <noreply@cuvasoltutor.com>',
+          from: DEFAULT_SENDER,
           to: email,
           subject: 'Welcome to Cuvasol - Your Account is Ready!',
           text: `Hello ${full_name},\n\nWelcome to Cuvasol! Your student account has been successfully created under the email address: ${email}.\n\nHere are a few things you can do next:\n- Browse qualified tutors and book a Free Demo session.\n- Register for the AI Future Skills Program assessment (₹100) to build core coding & AI skills.\n\nBest regards,\nCuvasol Support Team`,
@@ -527,7 +559,7 @@ router.post('/register', async (req, res) => {
     // sign token for students/admins
     const token = jwt.sign({ userId: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
 
-    res.status(201).json({ token, user: { id: user._id.toString(), email, full_name, phone: user.phone, student_class: user.student_class, student_name: user.student_name, student_or_parent: user.student_or_parent, interested_subject: user.interested_subject, subject_interests: user.subject_interests || [], role, timezone: user.timezone, referralCode: user.referralCode, walletBalance: user.walletBalance || 0 } });
+    res.status(201).json({ token, user: { id: user._id.toString(), email, full_name, phone: user.phone, student_class: user.student_class, student_board: user.student_board, student_state: user.student_state, student_name: user.student_name, student_or_parent: user.student_or_parent, interested_subject: user.interested_subject, subject_interests: user.subject_interests || [], role, timezone: user.timezone, referralCode: user.referralCode, walletBalance: user.walletBalance || 0 } });
 
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
@@ -561,7 +593,7 @@ router.post('/login', async (req, res) => {
 
     const token = jwt.sign({ userId: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
 
-    res.json({ token, user: { id: user._id.toString(), email: user.email, full_name: user.full_name, phone: user.phone, student_class: user.student_class, student_name: user.student_name, student_or_parent: user.student_or_parent, interested_subject: user.interested_subject, subject_interests: user.subject_interests || [], role: user.role, timezone: user.timezone, referralCode: user.referralCode, walletBalance: user.walletBalance || 0 } });
+    res.json({ token, user: { id: user._id.toString(), email: user.email, full_name: user.full_name, phone: user.phone, student_class: user.student_class, student_board: user.student_board, student_state: user.student_state, student_name: user.student_name, student_or_parent: user.student_or_parent, interested_subject: user.interested_subject, subject_interests: user.subject_interests || [], role: user.role, timezone: user.timezone, referralCode: user.referralCode, walletBalance: user.walletBalance || 0 } });
 
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
@@ -595,6 +627,10 @@ router.post('/google', async (req, res) => {
         await user.save();
       }
     } else {
+      if (!['student', 'tutor'].includes(role || 'student')) {
+        return res.status(400).json({ message: 'Only student and tutor accounts can register here.' });
+      }
+
       // Create new user
       user = new User({
         email,
@@ -664,6 +700,8 @@ router.post('/google', async (req, res) => {
         full_name: user.full_name,
         phone: user.phone,
         student_class: user.student_class,
+        student_board: user.student_board,
+        student_state: user.student_state,
         student_name: user.student_name,
         student_or_parent: user.student_or_parent,
         interested_subject: user.interested_subject,
@@ -713,38 +751,18 @@ router.post('/forgot-password', async (req, res) => {
 
     console.log(`[Forgot Password] SMTP Configuration (Production: ${isProduction}):`, JSON.stringify(smtpConfig, null, 2));
 
-    const smtpConfigured = Boolean(
-      process.env.SMTP_HOST &&
-      process.env.SMTP_PORT &&
-      process.env.SMTP_USER &&
-      process.env.SMTP_PASS
-    );
-
-    if (!smtpConfigured) {
-      console.warn(`[Forgot Password] SMTP is NOT fully configured. Missing one or more of: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS`);
-      if (isProduction) {
-        console.error(`[Forgot Password] SMTP not configured in production. Failed to send OTP to: ${email}`);
-        return res.status(500).json({
-          message: 'Email service is not configured on server. Please contact support.'
-        });
-      }
-
-      console.log(`\n======================================================`);
-      console.log(`[DEVELOPMENT] PASSWORD RESET OTP FOR ${email}: ${otp}`);
-      console.log(`======================================================\n`);
-    } else {
-      console.log(`[Forgot Password] Attempting to send email to: ${email} using ${process.env.SMTP_HOST}`);
-      try {
-        await transporter.sendMail({
-          from: process.env.EMAIL_FROM || '"Cuvasol Tutor" <noreply@cuvasoltutor.com>',
-          to: email,
-          subject: 'Password Reset OTP',
-          text: `Your OTP for password reset is: ${otp}. It is valid for 15 minutes.`,
-          html: `<p>Your OTP for password reset is: <b>${otp}</b>.</p><p>It is valid for 15 minutes.</p>`,
-        });
-        console.log(`[Forgot Password] OTP email sent successfully to: ${email}`);
-      } catch (mailError) {
-        console.error(`[Forgot Password] Nodemailer Error for ${email}:`, mailError);
+    console.log(`[Forgot Password] Attempting to send email to: ${email} using ${SMTP_HOST}`);
+    try {
+      await transporter.sendMail({
+        from: DEFAULT_SENDER,
+        to: email,
+        subject: 'Password Reset OTP',
+        text: `Your OTP for password reset is: ${otp}. It is valid for 15 minutes.`,
+        html: `<p>Your OTP for password reset is: <b>${otp}</b>.</p><p>It is valid for 15 minutes.</p>`,
+      });
+      console.log(`[Forgot Password] OTP email sent successfully to: ${email}`);
+    } catch (mailError) {
+      console.error(`[Forgot Password] Nodemailer Error for ${email}:`, mailError);
         
         // In dev, we log the OTP to the console so testing can continue
         if (!isProduction) {
@@ -761,7 +779,6 @@ router.post('/forgot-password', async (req, res) => {
         // In production, we must throw to notify the user of the failure
         throw mailError;
       }
-    }
 
     res.json({ message: 'OTP sent to email successfully' });
   } catch (error) {
@@ -812,7 +829,7 @@ router.post('/reset-password', async (req, res) => {
 
 router.put('/profile/:id', async (req, res) => {
   try {
-    const { full_name, email, phone, timezone, student_class, studentClass, student_or_parent, studentOrParent, student_name, studentName, interested_subject, interestedSubject, subject, subject_interests, subjectInterests, heard_about_us, heardAboutUs, avatar, photo } = req.body;
+    const { full_name, email, phone, timezone, student_class, studentClass, student_board, studentBoard, student_state, studentState, student_or_parent, studentOrParent, student_name, studentName, interested_subject, interestedSubject, subject, subject_interests, subjectInterests, heard_about_us, heardAboutUs, avatar, photo } = req.body;
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
 
@@ -838,6 +855,12 @@ router.put('/profile/:id', async (req, res) => {
     if (avatar !== undefined || photo !== undefined) user.avatar = avatar || photo;
     if (student_class !== undefined || studentClass !== undefined) {
       user.student_class = student_class || studentClass;
+    }
+    if (student_board !== undefined || studentBoard !== undefined) {
+      user.student_board = student_board || studentBoard;
+    }
+    if (student_state !== undefined || studentState !== undefined) {
+      user.student_state = student_state || studentState;
     }
     if (student_or_parent !== undefined || studentOrParent !== undefined) {
       user.student_or_parent = student_or_parent || studentOrParent;
@@ -872,7 +895,7 @@ router.put('/profile/:id', async (req, res) => {
       await Tutor.findOneAndUpdate({ userId: user._id }, updateData);
     }
 
-    res.json({ message: 'Profile updated successfully', user: { id: user._id.toString(), email: user.email, full_name: user.full_name, phone: user.phone, student_class: user.student_class, student_name: user.student_name, student_or_parent: user.student_or_parent, interested_subject: user.interested_subject, subject_interests: user.subject_interests || [], role: user.role, timezone: user.timezone } });
+    res.json({ message: 'Profile updated successfully', user: { id: user._id.toString(), email: user.email, full_name: user.full_name, phone: user.phone, student_class: user.student_class, student_board: user.student_board, student_state: user.student_state, student_name: user.student_name, student_or_parent: user.student_or_parent, interested_subject: user.interested_subject, subject_interests: user.subject_interests || [], role: user.role, timezone: user.timezone } });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
@@ -912,7 +935,7 @@ router.post('/contact', async (req, res) => {
     } else {
       console.log(`[Contact Form] Attempting to send contact form email to support@cuvasol.com`);
       await transporter.sendMail({
-        from: process.env.EMAIL_FROM || '"Cuvasol Contact Form" <noreply@cuvasoltutor.com>',
+        from: DEFAULT_SENDER,
         to: 'support@cuvasol.com',
         replyTo: email,
         subject: `[Contact Form] ${subject}`,

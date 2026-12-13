@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { Link } from "react-router-dom";
-import { Calendar, BookOpen, CreditCard, User, Search, Clock, Save, History, PlayCircle, Star, Video, MapPin, Settings, Wallet, Gift, Sparkles, Copy, ArrowUpRight, ArrowDownLeft, Check, Share2, CheckCircle2, Plus, X, GraduationCap, Award, ShieldCheck, ArrowRight, BadgeCheck, MessageSquare, ArrowUpDown } from "lucide-react";
+import { Calendar, BookOpen, CreditCard, User, Search, Clock, Save, History, PlayCircle, Star, Video, MapPin, Settings, Wallet, Gift, Sparkles, Copy, ArrowUpRight, ArrowDownLeft, Check, Share2, CheckCircle2, Plus, X, GraduationCap, Award, ShieldCheck, ArrowRight, BadgeCheck, MessageSquare, ArrowUpDown, UserCheck, Users } from "lucide-react";
+import StudentBatchDashboard from "@/components/batches/StudentBatchDashboard";
+import WhatsAppConsultationButton from "@/components/consultation/WhatsAppConsultationButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -36,6 +38,8 @@ const STANDARD_CLASSES = [
   "Class 6", "Class 7", "Class 8", "Class 9", "Class 10",
   "Class 11", "Class 12", "College / University"
 ];
+
+const STUDENT_BOARD_OPTIONS = ["IB", "ISC", "ICSE", "CBSE", "IGCSE", "State", "Not Applicable"];
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -48,10 +52,12 @@ import { updateUser } from "@/redux/slices/authSlice";
 import { RootState, AppDispatch } from "@/redux/store";
 import API_URL from "@/config/api";
 import { Badge } from "@/components/ui/badge";
+import StudentAttendanceViewer from "@/components/student/StudentAttendanceViewer";
 import ChatPanel from "@/components/chat/ChatPanel";
 import { toast } from "@/components/ui/sonner";
 import { detectUserTimeZone, COMMON_TIMEZONES, formatBookingTime, formatSessionDateTime } from "@/utils/timezone";
 import { getMeetingHref } from "@/utils/meeting";
+import { formatExperience } from "@/lib/utils";
 import { RescheduleDialog, DeclineRescheduleDialog } from "@/components/booking/RescheduleDialog";
 
 const parseTimingStringToDate = (timingStr: string): Date | null => {
@@ -114,7 +120,7 @@ const capitalizeName = (str: string): string => {
 const StudentDashboard = () => {
   const { user } = useAuth();
   const initialName = String(user?.user_metadata?.full_name || user?.full_name || "Student");
-  
+
   const dispatch = useDispatch<AppDispatch>();
   const { studentStats, loading: statsLoading } = useSelector((state: RootState) => state.dashboard);
 
@@ -131,6 +137,29 @@ const StudentDashboard = () => {
     return "upcoming";
   });
 
+  const navigateToTab = (tab: string) => {
+    setActiveTab(tab);
+    setTimeout(() => {
+      const trigger = document.querySelector(`[data-tab="${tab}"]`) as HTMLElement;
+      if (trigger) {
+        const tabsList = trigger.closest('[role="tablist"]') as HTMLElement;
+        if (tabsList) {
+          const listRect = tabsList.getBoundingClientRect();
+          const trigRect = trigger.getBoundingClientRect();
+          const targetLeft = Math.max(
+            0,
+            tabsList.scrollLeft + (trigRect.left - listRect.left) - (listRect.width / 2) + (trigRect.width / 2)
+          );
+          tabsList.scrollTo({ left: targetLeft, behavior: "smooth" });
+        }
+      }
+      const tabsElement = document.getElementById("student-tabs-container");
+      if (tabsElement) {
+        tabsElement.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 60);
+  };
+
   const [activeChatUserId, setActiveChatUserId] = useState<string | undefined>(() => {
     const saved = sessionStorage.getItem("active_chat_user_id");
     if (saved) {
@@ -145,6 +174,12 @@ const StudentDashboard = () => {
   const [profilePhone, setProfilePhone] = useState(user?.phone || "");
   const [profileStudentClass, setProfileStudentClass] = useState(
     user?.student_class || user?.user_metadata?.student_class || ""
+  );
+  const [profileStudentBoard, setProfileStudentBoard] = useState(
+    user?.student_board || user?.user_metadata?.student_board || ""
+  );
+  const [profileStudentState, setProfileStudentState] = useState(
+    user?.student_state || user?.user_metadata?.student_state || ""
   );
   const [profileInterestedSubject, setProfileInterestedSubject] = useState(
     user?.interested_subject || user?.user_metadata?.interested_subject || ""
@@ -174,6 +209,8 @@ const StudentDashboard = () => {
       setProfileName(String(user.user_metadata?.full_name || user.full_name || "Student"));
       setProfilePhone(user.phone || "");
       setProfileStudentClass(user.student_class || user.user_metadata?.student_class || "");
+      setProfileStudentBoard(user.student_board || user.user_metadata?.student_board || "");
+      setProfileStudentState(user.student_state || user.user_metadata?.student_state || "");
       setProfileInterestedSubject(user.interested_subject || user.user_metadata?.interested_subject || "");
       const metaInt = user.subject_interests || user.user_metadata?.subject_interests;
       if (Array.isArray(metaInt)) {
@@ -230,18 +267,20 @@ const StudentDashboard = () => {
     return `₹${getTutorPrice(tutor)}`;
   };
 
-  // Recommendation Scoring Logic based on Student Class & Subject Interests
-  const recommendedTutors = verifiedTutors.map(tutor => {
-    try {
-      let score = 0;
-      const matchReasons: string[] = [];
+  // Distinct recommended subjects for the student
+  const studentRecommendedSubjects = Array.from(new Set([
+    ...(Array.isArray(profileSubjectInterests) ? profileSubjectInterests : []),
+    profileInterestedSubject
+  ].filter(Boolean).map(s => String(s || '').trim())));
 
-      const stdClass = String(profileStudentClass || "").toLowerCase().trim();
-      const stdSubjects = (Array.isArray(profileSubjectInterests) ? profileSubjectInterests : [])
-        .map(s => String(s || '').toLowerCase().trim())
-        .filter(Boolean);
+  const stdSubjects = studentRecommendedSubjects.map(s => s.toLowerCase());
 
-      // 1. Match Subject Interests
+  // Recommendation Scoring Logic: ONLY display VERIFIED tutors teaching the RECOMMENDED subjects
+  const recommendedTutors = verifiedTutors
+    .filter(tutor => {
+      // If student has recommended subjects specified, strictly filter to verified tutors who teach them
+      if (stdSubjects.length === 0) return true;
+
       const tutorSubjects = (Array.isArray(tutor?.subjects) ? tutor.subjects : [])
         .map((s: any) => String(s || '').toLowerCase().trim())
         .filter(Boolean);
@@ -250,69 +289,89 @@ const StudentDashboard = () => {
         .filter(Boolean);
       const allTutorSubjects = Array.from(new Set([...tutorSubjects, ...tutorRates]));
 
-      stdSubjects.forEach(stSub => {
-        const isMatch = allTutorSubjects.some(tSub => tSub.includes(stSub) || stSub.includes(tSub));
-        if (isMatch) {
-          score += 4;
-          const formattedSubject = stSub.charAt(0).toUpperCase() + stSub.slice(1);
-          if (!matchReasons.includes(`Subject: ${formattedSubject}`)) {
-            matchReasons.push(`Subject: ${formattedSubject}`);
-          }
-        }
-      });
+      return stdSubjects.some(stSub =>
+        allTutorSubjects.some(tSub => tSub.includes(stSub) || stSub.includes(tSub))
+      );
+    })
+    .map(tutor => {
+      try {
+        let score = 0;
+        const matchReasons: string[] = [];
 
-      // 2. Match Class / Grade
-      const tutorClasses = (Array.isArray(tutor?.classesTaught) ? tutor.classesTaught : [])
-        .map((c: any) => String(c || '').toLowerCase().trim())
-        .filter(Boolean);
-      if (stdClass) {
-        const classNumMatch = stdClass.match(/\d+/)?.[0];
-        const isClassMatch = tutorClasses.some((tc: string) => {
-          if (tc === stdClass) return true;
-          if (classNumMatch && (tc.includes(`class ${classNumMatch}`) || tc.includes(`grade ${classNumMatch}`) || tc === classNumMatch)) return true;
-          return false;
+        const stdClass = String(profileStudentClass || "").toLowerCase().trim();
+
+        // 1. Match Subject Interests
+        const tutorSubjects = (Array.isArray(tutor?.subjects) ? tutor.subjects : [])
+          .map((s: any) => String(s || '').toLowerCase().trim())
+          .filter(Boolean);
+        const tutorRates = (Array.isArray(tutor?.subjectRates) ? tutor.subjectRates : [])
+          .map((sr: any) => String(sr?.subject || '').toLowerCase().trim())
+          .filter(Boolean);
+        const allTutorSubjects = Array.from(new Set([...tutorSubjects, ...tutorRates]));
+
+        stdSubjects.forEach(stSub => {
+          const isMatch = allTutorSubjects.some(tSub => tSub.includes(stSub) || stSub.includes(tSub));
+          if (isMatch) {
+            score += 4;
+            const formattedSubject = stSub.charAt(0).toUpperCase() + stSub.slice(1);
+            if (!matchReasons.includes(`Subject: ${formattedSubject}`)) {
+              matchReasons.push(`Subject: ${formattedSubject}`);
+            }
+          }
         });
 
-        if (isClassMatch) {
-          score += 4;
-          matchReasons.push(`Class: ${profileStudentClass}`);
+        // 2. Match Class / Grade
+        const tutorClasses = (Array.isArray(tutor?.classesTaught) ? tutor.classesTaught : [])
+          .map((c: any) => String(c || '').toLowerCase().trim())
+          .filter(Boolean);
+        if (stdClass) {
+          const classNumMatch = stdClass.match(/\d+/)?.[0];
+          const isClassMatch = tutorClasses.some((tc: string) => {
+            if (tc === stdClass) return true;
+            if (classNumMatch && (tc.includes(`class ${classNumMatch}`) || tc.includes(`grade ${classNumMatch}`) || tc === classNumMatch)) return true;
+            return false;
+          });
+
+          if (isClassMatch) {
+            score += 4;
+            matchReasons.push(`Class: ${profileStudentClass}`);
+          }
         }
+
+        if (tutor?.featured) score += 1;
+        if (typeof tutor?.rating === 'number' && tutor.rating >= 4.5) score += 1;
+
+        return {
+          tutor,
+          score,
+          matchReasons
+        };
+      } catch (e) {
+        console.error("Error scoring recommended tutor:", e);
+        return {
+          tutor,
+          score: 0,
+          matchReasons: []
+        };
       }
-
-      if (tutor?.featured) score += 1;
-      if (typeof tutor?.rating === 'number' && tutor.rating >= 4.5) score += 1;
-
-      return {
-        tutor,
-        score,
-        matchReasons
-      };
-    } catch (e) {
-      console.error("Error scoring recommended tutor:", e);
-      return {
-        tutor,
-        score: 0,
-        matchReasons: []
-      };
-    }
-  }).sort((a, b) => {
-    if (recommendationSortBy === "price-asc") {
-      const diff = getTutorPrice(a.tutor) - getTutorPrice(b.tutor);
-      if (diff !== 0) return diff;
-      return b.score - a.score;
-    }
-    if (recommendationSortBy === "price-desc") {
-      const diff = getTutorPrice(b.tutor) - getTutorPrice(a.tutor);
-      if (diff !== 0) return diff;
-      return b.score - a.score;
-    }
-    // Default: Sort by recommendation match score (highest score first)
-    if (b.score !== a.score) {
-      return b.score - a.score;
-    }
-    // Secondary tie-breaker: Lowest price first
-    return getTutorPrice(a.tutor) - getTutorPrice(b.tutor);
-  });
+    }).sort((a, b) => {
+      if (recommendationSortBy === "price-asc") {
+        const diff = getTutorPrice(a.tutor) - getTutorPrice(b.tutor);
+        if (diff !== 0) return diff;
+        return b.score - a.score;
+      }
+      if (recommendationSortBy === "price-desc") {
+        const diff = getTutorPrice(b.tutor) - getTutorPrice(a.tutor);
+        if (diff !== 0) return diff;
+        return b.score - a.score;
+      }
+      // Default: Sort by recommendation match score (highest score first)
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+      // Secondary tie-breaker: Lowest price first
+      return getTutorPrice(a.tutor) - getTutorPrice(b.tutor);
+    });
 
   const timezonesList = studentTimezone && !COMMON_TIMEZONES.includes(studentTimezone)
     ? [studentTimezone, ...COMMON_TIMEZONES]
@@ -360,10 +419,10 @@ const StudentDashboard = () => {
       toast.error("Please specify your reason");
       return;
     }
-    
+
     setIsSubmittingCancellation(true);
     try {
-      await axios.put(`${API_URL}/tutors/booking/${cancellingBookingId}/status`, { 
+      await axios.put(`${API_URL}/tutors/booking/${cancellingBookingId}/status`, {
         status: 'cancelled',
         cancellationReason: finalReason,
         cancelledBy: 'Student'
@@ -387,7 +446,7 @@ const StudentDashboard = () => {
         action: 'approve',
         confirmedBy: 'Student'
       });
-      toast.success("Reschedule request accepted! Class timing updated.");
+      toast.success("Date and time confirmed! Booking details saved successfully.");
       setBookings(prev => prev.map(b => b._id === bookingId ? res.data.booking : b));
     } catch (err: any) {
       toast.error(err.response?.data?.message || "Failed to accept reschedule request");
@@ -396,7 +455,7 @@ const StudentDashboard = () => {
 
   useEffect(() => {
     if (!user?.id) return;
-    
+
     const fetchUnreadCount = async () => {
       if (document.hidden) return; // skip polling when browser tab is inactive/backgrounded
       try {
@@ -457,12 +516,19 @@ const StudentDashboard = () => {
       cleanPhone = phoneCheck.fullPhone;
     }
 
+    if (profileStudentBoard === "State" && !profileStudentState.trim()) {
+      toast.error("Please enter your state.");
+      return;
+    }
+
     setIsUpdatingProfile(true);
     try {
-      const response = await axios.put(`${API_URL}/auth/profile/${user.id}`, { 
-        full_name: profileName, 
+      const response = await axios.put(`${API_URL}/auth/profile/${user.id}`, {
+        full_name: profileName,
         phone: cleanPhone,
         student_class: profileStudentClass,
+        student_board: profileStudentBoard,
+        student_state: profileStudentBoard === "State" ? profileStudentState.trim() : "",
         student_name: user?.student_or_parent === "Parent" ? profileStudentName : undefined,
         interested_subject: profileInterestedSubject,
         subject_interests: profileSubjectInterests,
@@ -473,6 +539,8 @@ const StudentDashboard = () => {
           full_name: response.data.user.full_name,
           phone: response.data.user.phone,
           student_class: response.data.user.student_class,
+          student_board: response.data.user.student_board,
+          student_state: response.data.user.student_state,
           student_name: response.data.user.student_name,
           interested_subject: response.data.user.interested_subject,
           subject_interests: response.data.user.subject_interests,
@@ -536,9 +604,9 @@ const StudentDashboard = () => {
             { icon: Wallet, label: "Student Wallet", value: `₹${studentStats?.walletBalance || 0}`, color: "text-amber-500", bg: "bg-amber-100 dark:bg-amber-900/30", tab: "wallet" },
             { icon: CreditCard, label: "Total Spent", value: `₹${paymentHistory.reduce((acc, curr) => acc + (curr.amountPaid || 0), 0)}`, color: "text-emerald-600", bg: "bg-emerald-100 dark:bg-emerald-900/30", tab: "payments" },
           ].map((stat, idx) => (
-            <Card 
-              key={stat.label} 
-              onClick={() => setActiveTab(stat.tab)}
+            <Card
+              key={stat.label}
+              onClick={() => navigateToTab(stat.tab)}
               className="border-none shadow-md hover:shadow-xl transition-all duration-300 cursor-pointer hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary hover:bg-secondary/10"
             >
               <CardContent className="flex items-center gap-4 p-5">
@@ -560,9 +628,30 @@ const StudentDashboard = () => {
           ))}
         </div>
 
+        <Card className="mb-8 border-green-200 bg-green-50/60 shadow-sm dark:border-green-900 dark:bg-green-950/20">
+          <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="text-lg">Free Student Consultation</CardTitle>
+              <CardDescription className="mt-1">
+                Need help choosing a tutor or planning your learning? Chat with our team on WhatsApp.
+              </CardDescription>
+            </div>
+            <WhatsAppConsultationButton className="shrink-0 border-green-600 text-green-700 hover:bg-green-100 dark:text-green-300 dark:hover:bg-green-900/40" />
+          </CardContent>
+        </Card>
+
+        <div id="student-tabs-container" className="scroll-mt-6">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-8">
           <TabsList className="bg-secondary/50 p-1 rounded-xl shadow-sm border mb-4 w-full overflow-x-auto whitespace-nowrap justify-start h-auto">
             <TabsTrigger value="upcoming" className="rounded-lg px-6 py-2.5 shrink-0">My Classes</TabsTrigger>
+            <TabsTrigger value="batches" className="rounded-lg px-6 py-2.5 shrink-0 flex items-center gap-1.5 font-bold text-purple-700 dark:text-purple-300">
+              <Users className="h-4 w-4 text-purple-600" />
+              Group Batches
+            </TabsTrigger>
+            <TabsTrigger value="attendance" className="rounded-lg px-6 py-2.5 shrink-0 flex items-center gap-1.5">
+              <UserCheck className="h-4 w-4 text-emerald-600" />
+              Attendance
+            </TabsTrigger>
             <TabsTrigger value="recommendations" className="rounded-lg px-6 py-2.5 shrink-0 flex items-center gap-1.5 font-semibold text-amber-600 dark:text-amber-400">
               <Sparkles className="h-4 w-4 fill-amber-400 text-amber-500 animate-pulse" />
               Recommended Tutors
@@ -629,10 +718,10 @@ const StudentDashboard = () => {
                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                               <div>
                                 <h4 className="font-extrabold text-xl text-foreground flex items-center gap-2">
-                                  {cls.subject} 
+                                  {cls.subject}
                                   <Badge className="bg-indigo-100 text-indigo-700 hover:bg-indigo-200 border-none px-3 py-1 text-xs">Monthly Package</Badge>
                                 </h4>
-                                <p className="text-sm text-muted-foreground flex items-center gap-1.5 mt-1.5"><User className="h-3.5 w-3.5 text-primary"/> Tutor: <span className="font-semibold text-foreground">{cls.tutorName}</span></p>
+                                <p className="text-sm text-muted-foreground flex items-center gap-1.5 mt-1.5"><User className="h-3.5 w-3.5 text-primary" /> Tutor: <span className="font-semibold text-foreground">{cls.tutorName}</span></p>
                               </div>
 
                               {cls.tutorAddress && (cls.tutorMode?.toLowerCase() === "offline" || cls.tutorMode?.toLowerCase() === "both") && (
@@ -657,9 +746,9 @@ const StudentDashboard = () => {
                                   </div>
 
                                   {cls.tutorGoogleMapsUrl && (
-                                    <a 
-                                      href={cls.tutorGoogleMapsUrl} 
-                                      target="_blank" 
+                                    <a
+                                      href={cls.tutorGoogleMapsUrl}
+                                      target="_blank"
                                       rel="noopener noreferrer"
                                       className="text-xs font-semibold text-rose-500 hover:underline inline-flex items-center gap-1"
                                     >
@@ -686,8 +775,8 @@ const StudentDashboard = () => {
                             </div>
 
                             <div className="flex flex-wrap gap-2 justify-between items-center pt-2">
-                              <span className="text-xs font-medium text-muted-foreground flex items-center gap-1.5"><Clock className="h-4 w-4 text-primary"/> {formatBookingTime(cls, studentTimezone)}</span>
-                              
+                              <span className="text-xs font-medium text-muted-foreground flex items-center gap-1.5"><Clock className="h-4 w-4 text-primary" /> {formatBookingTime(cls, studentTimezone)}</span>
+
                               <div className="flex gap-2 w-full sm:w-auto justify-end mt-2 sm:mt-0">
                                 {!cls.isRated && completedSessions === totalSessions && (
                                   <Button size="sm" variant="secondary" className="text-yellow-600 bg-yellow-50 hover:bg-yellow-100" onClick={() => {
@@ -695,16 +784,24 @@ const StudentDashboard = () => {
                                     setRatingTutorId(cls.tutorId);
                                     setIsRatingDialogOpen(true);
                                   }}>
-                                    <Star className="h-4 w-4 mr-1" fill="currentColor"/> Rate Course
+                                    <Star className="h-4 w-4 mr-1" fill="currentColor" /> Rate Course
                                   </Button>
                                 )}
-                                <Button 
-                                  variant="outline" 
-                                  size="sm" 
+                                <Button
+                                  variant="outline"
+                                  size="sm"
                                   onClick={() => setExpandedBookingId(isExpanded ? null : cls._id)}
                                   className="font-semibold"
                                 >
                                   {isExpanded ? "Hide Course Schedule ▲" : "View Course Schedule ▼"}
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setActiveTab("attendance")}
+                                  className="font-semibold text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
+                                >
+                                  <UserCheck className="h-3.5 w-3.5 mr-1" /> View Attendance
                                 </Button>
                                 <Button variant="outline" size="sm" asChild>
                                   <Link to={`/tutors/${cls.tutorId}`}>View Tutor Profile</Link>
@@ -720,8 +817,8 @@ const StudentDashboard = () => {
                                 </div>
                                 <div className="divide-y divide-border/40">
                                   {cls.sessions.map((session: any, sIdx: number) => {
-                                    const formattedSession = session.utcDate 
-                                      ? formatSessionDateTime(session.utcDate, studentTimezone) 
+                                    const formattedSession = session.utcDate
+                                      ? formatSessionDateTime(session.utcDate, studentTimezone)
                                       : { date: session.date, time: session.time };
 
                                     return (
@@ -737,11 +834,10 @@ const StudentDashboard = () => {
                                         </div>
 
                                         <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
-                                          <Badge variant="outline" className={`px-2.5 py-0.5 border-none text-[10px] uppercase font-bold tracking-wider ${
-                                            session.status === 'completed' ? 'bg-green-100 text-green-700' :
-                                            session.status === 'cancelled' ? 'bg-red-100 text-red-700' :
-                                            'bg-blue-100 text-blue-700'
-                                          }`}>
+                                          <Badge variant="outline" className={`px-2.5 py-0.5 border-none text-[10px] uppercase font-bold tracking-wider ${session.status === 'completed' ? 'bg-green-100 text-green-700' :
+                                              session.status === 'cancelled' ? 'bg-red-100 text-red-700' :
+                                                'bg-blue-100 text-blue-700'
+                                            }`}>
                                             {session.status}
                                           </Badge>
 
@@ -775,13 +871,13 @@ const StudentDashboard = () => {
                       return (
                         <div key={cls._id} className="flex flex-col bg-card hover:bg-secondary/10 transition-colors p-5 rounded-xl border shadow-sm">
                           <div className="flex justify-between items-start mb-4">
-                             <div>
-                               <h4 className="font-bold text-lg text-foreground">{cls.subject}</h4>
-                               <p className="text-sm text-muted-foreground flex items-center gap-1 mt-1"><User className="h-3 w-3"/> Tutor: {cls.tutorName}</p>
-                             </div>
-                             <Badge className="bg-indigo-100 text-indigo-700 hover:bg-indigo-200 border-none px-3 py-1">{cls.planType}</Badge>
+                            <div>
+                              <h4 className="font-bold text-lg text-foreground">{cls.subject}</h4>
+                              <p className="text-sm text-muted-foreground flex items-center gap-1 mt-1"><User className="h-3 w-3" /> Tutor: {cls.tutorName}</p>
+                            </div>
+                            <Badge className="bg-indigo-100 text-indigo-700 hover:bg-indigo-200 border-none px-3 py-1">{cls.planType}</Badge>
                           </div>
-                          
+
                           {cls.tutorAddress && (cls.tutorMode?.toLowerCase() === "offline" || cls.tutorMode?.toLowerCase() === "both") && (
                             <div className="mb-4 p-3.5 border rounded-xl bg-secondary/5 space-y-3">
                               <div className="flex items-start gap-2">
@@ -804,9 +900,9 @@ const StudentDashboard = () => {
                               </div>
 
                               {cls.tutorGoogleMapsUrl && (
-                                <a 
-                                  href={cls.tutorGoogleMapsUrl} 
-                                  target="_blank" 
+                                <a
+                                  href={cls.tutorGoogleMapsUrl}
+                                  target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-xs font-semibold text-rose-500 hover:underline inline-flex items-center gap-1"
                                 >
@@ -821,21 +917,27 @@ const StudentDashboard = () => {
                               <div className="mb-4 p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl space-y-2">
                                 <div className="flex items-center justify-between">
                                   <span className="text-xs font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
-                                    <Clock className="h-4 w-4 text-amber-600" /> Tutor Requested Reschedule
+                                    <Clock className="h-4 w-4 text-amber-600 animate-pulse" /> Tutor Selected New Date & Time
                                   </span>
                                   <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-bold">
-                                    ACTION REQUIRED
+                                    STUDENT / PARENT OK REQUIRED
                                   </Badge>
                                 </div>
-                                <p className="text-xs text-amber-950 dark:text-amber-100">
-                                  <strong>Proposed New Time:</strong> <span className="font-bold text-primary">{cls.rescheduleRequest.requestedTiming}</span>
+                                <div className="p-3 bg-card rounded-lg border border-amber-200 dark:border-amber-800/60 space-y-1">
+                                  <p className="text-xs text-muted-foreground">Tutor selected this new date and time for your class:</p>
+                                  <p className="text-sm font-extrabold text-primary">
+                                    📅 {cls.rescheduleRequest.requestedTiming}
+                                  </p>
+                                  {cls.rescheduleRequest.reason && (
+                                    <p className="text-[11px] text-muted-foreground italic pt-0.5">Note: &ldquo;{cls.rescheduleRequest.reason}&rdquo;</p>
+                                  )}
+                                </div>
+                                <p className="text-xs text-foreground font-medium">
+                                  Click <strong>OK</strong> from student/parents to confirm and save these details to your schedule.
                                 </p>
-                                {cls.rescheduleRequest.reason && (
-                                  <p className="text-[11px] text-muted-foreground italic">Reason: "{cls.rescheduleRequest.reason}"</p>
-                                )}
                                 <div className="flex items-center gap-2 pt-1">
-                                  <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-8" onClick={() => handleApproveReschedule(cls._id)}>
-                                    <Check className="h-3.5 w-3.5 mr-1" /> Accept New Time
+                                  <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs h-8 px-3 shadow-xs" onClick={() => handleApproveReschedule(cls._id)}>
+                                    <Check className="h-3.5 w-3.5 mr-1" /> OK - Confirm & Save Details
                                   </Button>
                                   <Button size="sm" variant="outline" className="text-rose-600 border-rose-200 hover:bg-rose-50 text-xs h-8" onClick={() => {
                                     setDecliningBooking(cls);
@@ -857,31 +959,31 @@ const StudentDashboard = () => {
                               </div>
                             )
                           )}
-                          
+
                           <div className="mt-auto pt-4 border-t flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                             <span className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                               <Clock className="h-4 w-4"/> {formatBookingTime(cls, studentTimezone)}
-                               {(cls.utcTiming ? new Date(cls.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(cls.timing)) && (
-                                 <Badge className="bg-green-100 text-green-700 hover:bg-green-200 border-none ml-2">Past Class</Badge>
-                               )}
-                             </span>
-                             <div className="flex flex-wrap gap-2">
-                               {!cls.isRated && (
-                                 <Button size="sm" variant="secondary" className="text-yellow-600 bg-yellow-50 hover:bg-yellow-100" onClick={() => {
-                                   setRatingBookingId(cls._id);
-                                   setRatingTutorId(cls.tutorId);
-                                   setIsRatingDialogOpen(true);
-                                 }}>
-                                   <Star className="h-4 w-4 mr-1" fill="currentColor"/> Rate
-                                 </Button>
-                               )}
-                               {!(cls.utcTiming ? new Date(cls.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(cls.timing)) && (
+                            <span className="text-sm font-medium text-muted-foreground flex items-center gap-2">
+                              <Clock className="h-4 w-4" /> {formatBookingTime(cls, studentTimezone)}
+                              {(cls.utcTiming ? new Date(cls.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(cls.timing)) && (
+                                <Badge className="bg-green-100 text-green-700 hover:bg-green-200 border-none ml-2">Past Class</Badge>
+                              )}
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                              {!cls.isRated && (
+                                <Button size="sm" variant="secondary" className="text-yellow-600 bg-yellow-50 hover:bg-yellow-100" onClick={() => {
+                                  setRatingBookingId(cls._id);
+                                  setRatingTutorId(cls.tutorId);
+                                  setIsRatingDialogOpen(true);
+                                }}>
+                                  <Star className="h-4 w-4 mr-1" fill="currentColor" /> Rate
+                                </Button>
+                              )}
+                              {!(cls.utcTiming ? new Date(cls.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(cls.timing)) && (
                                 <>
                                   {(!cls.rescheduleRequest || cls.rescheduleRequest.status !== 'pending') && (
-                                    <Button 
-                                      size="sm" 
-                                      variant="outline" 
-                                      className="text-primary border-primary/30 hover:bg-primary/5 font-semibold text-xs" 
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="text-primary border-primary/30 hover:bg-primary/5 font-semibold text-xs"
                                       onClick={() => {
                                         setReschedulingBooking(cls);
                                         setIsRescheduleDialogOpen(true);
@@ -896,19 +998,19 @@ const StudentDashboard = () => {
                                     asChild
                                   >
                                     <a
-                                       href={getMeetingHref(cls.meetingLink, cls._id, profileName, user?.email || '', cls.subject, cls.tutorGoogleMeetLink)}
-                                       target="_blank"
+                                      href={getMeetingHref(cls.meetingLink, cls._id, profileName, user?.email || '', cls.subject, cls.tutorGoogleMeetLink)}
+                                      target="_blank"
                                       rel="noopener noreferrer"
                                     >
                                       <Video className="h-4 w-4" /> Join Class
                                     </a>
                                   </Button>
                                 </>
-                               )}
-                               <Button variant="outline" size="sm" asChild>
-                                 <Link to={`/tutors/${cls.tutorId}`}>View Tutor</Link>
-                               </Button>
-                             </div>
+                              )}
+                              <Button variant="outline" size="sm" asChild>
+                                <Link to={`/tutors/${cls.tutorId}`}>View Tutor</Link>
+                              </Button>
+                            </div>
                           </div>
                         </div>
                       );
@@ -917,6 +1019,23 @@ const StudentDashboard = () => {
                 )}
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="batches">
+            <StudentBatchDashboard
+              studentId={user?.id || ""}
+              studentName={profileName || user?.full_name || "Student"}
+              studentEmail={user?.email || ""}
+              studentPhone={profilePhone || user?.phone || ""}
+            />
+          </TabsContent>
+
+          <TabsContent value="attendance">
+            <StudentAttendanceViewer
+              studentId={user?.id || ""}
+              studentName={profileName || user?.full_name || "Student"}
+              studentTimezone={studentTimezone}
+            />
           </TabsContent>
 
           {/* Recommended Tutors Tab Content */}
@@ -929,11 +1048,15 @@ const StudentDashboard = () => {
                     Recommended Tutors for You
                   </h2>
                   <p className="text-sm text-muted-foreground mt-1">
-                    Verified tutors matched automatically based on your 
-                    {profileStudentClass ? <span className="font-semibold text-foreground"> {profileStudentClass}</span> : null}
-                    {profileSubjectInterests.length > 0 ? (
-                      <span> and subject interests (<span className="font-semibold text-primary">{profileSubjectInterests.join(", ")}</span>)</span>
-                    ) : null}.
+                    Exclusively displaying verified tutors specialized in your recommended subjects:{" "}
+                    {stdSubjects.length > 0 ? (
+                      <span className="font-bold text-primary">
+                        {studentRecommendedSubjects.join(", ")}
+                      </span>
+                    ) : (
+                      <span className="italic text-muted-foreground">All Subjects (Add your subjects in Profile to filter)</span>
+                    )}
+                    {profileStudentClass ? <span className="font-semibold text-foreground"> • Grade/Class: {profileStudentClass}</span> : null}.
                   </p>
                 </div>
 
@@ -996,11 +1119,20 @@ const StudentDashboard = () => {
                   <Skeleton className="h-72 w-full rounded-2xl" />
                   <Skeleton className="h-72 w-full rounded-2xl" />
                 </div>
-              ) : verifiedTutors.length === 0 ? (
+              ) : recommendedTutors.length === 0 ? (
                 <div className="py-16 text-center text-muted-foreground bg-secondary/10 rounded-2xl border border-dashed">
                   <ShieldCheck className="mx-auto mb-4 h-16 w-16 opacity-40 text-primary" />
-                  <h3 className="text-lg font-semibold text-foreground mb-2">No Verified Tutors Found</h3>
-                  <p className="max-w-md mx-auto text-sm">Our admin team is currently reviewing tutor applications. Check back soon for newly verified tutors!</p>
+                  <h3 className="text-lg font-semibold text-foreground mb-2">
+                    {stdSubjects.length > 0 ? "No Verified Tutors Found for Recommended Subjects" : "No Verified Tutors Available"}
+                  </h3>
+                  <p className="max-w-md mx-auto text-sm">
+                    {stdSubjects.length > 0
+                      ? `We couldn't find verified tutors currently teaching ${studentRecommendedSubjects.join(", ")}. You can update your subject preferences in Profile Settings or browse all tutors.`
+                      : "Our admin team is currently reviewing tutor applications. Check back soon for newly verified tutors!"}
+                  </p>
+                  <Button asChild className="mt-4 rounded-full px-6">
+                    <Link to="/tutors">Browse All Tutors</Link>
+                  </Button>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -1044,7 +1176,7 @@ const StudentDashboard = () => {
                                 <div className="flex items-center justify-between gap-1">
                                   <h3 className="font-bold text-lg text-foreground truncate capitalize">{tutor.name}</h3>
                                 </div>
-                                <p className="text-xs text-muted-foreground font-medium mt-0.5">{tutor.experience || 0} years experience</p>
+                                <p className="text-xs text-muted-foreground font-medium mt-0.5">{formatExperience(tutor.experience)}</p>
 
                                 <div className="flex items-center gap-2 mt-1.5">
                                   {tutor.rating > 0 && (
@@ -1200,7 +1332,7 @@ const StudentDashboard = () => {
                       <div key={booking._id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-card p-5 rounded-xl border shadow-sm hover:shadow-md transition-shadow">
                         <div className="mb-4 sm:mb-0">
                           <p className="font-bold text-lg text-foreground flex items-center gap-2">
-                             <User className="h-5 w-5 text-primary"/> {booking.tutorName}
+                            <User className="h-5 w-5 text-primary" /> {booking.tutorName}
                           </p>
                           {booking.subject && <p className="text-sm font-medium text-primary mt-1 px-2 py-0.5 bg-primary/10 rounded-md inline-block">{booking.subject}</p>}
                           {booking.topicToLearn && (
@@ -1215,60 +1347,66 @@ const StudentDashboard = () => {
                             </div>
                           )}
                           <p className="text-sm text-muted-foreground mt-2 flex items-center gap-2">
-                            <Calendar className="h-4 w-4"/> {formatBookingTime(booking, studentTimezone)}
+                            <Calendar className="h-4 w-4" /> {formatBookingTime(booking, studentTimezone)}
                             {['confirmed', 'pending'].includes(booking.status) && (booking.utcTiming ? new Date(booking.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(booking.timing)) && (
                               <Badge className="bg-green-100 text-green-700 hover:bg-green-200 border-none ml-2">Past Demo</Badge>
                             )}
                           </p>
-                          
+
                           {booking.tutorAddress && (booking.tutorMode?.toLowerCase() === "offline" || booking.tutorMode?.toLowerCase() === "both") && (
-                             <div className="mt-3 p-3 border rounded-xl bg-secondary/5 space-y-2 w-full max-w-md">
-                               <div className="flex items-center gap-1.5">
-                                 <MapPin className="h-3.5 w-3.5 text-rose-500" />
-                                 <span className="text-xs font-semibold text-foreground">Location: {booking.tutorAddress}</span>
-                               </div>
-                               <div className="relative w-full h-32 overflow-hidden rounded-lg border bg-secondary/20 shadow-inner">
-                                 <iframe
-                                   title="Demo Map Preview"
-                                   width="100%"
-                                   height="100%"
-                                   style={{ border: 0 }}
-                                   loading="lazy"
-                                   src={`https://maps.google.com/maps?q=${encodeURIComponent(booking.tutorAddress + ", " + (booking.tutorCity || ""))}&t=&z=14&ie=UTF8&iwloc=&output=embed`}
-                                 />
-                               </div>
-                               {booking.tutorGoogleMapsUrl && (
-                                 <a 
-                                   href={booking.tutorGoogleMapsUrl} 
-                                   target="_blank" 
-                                   rel="noopener noreferrer"
-                                   className="text-[11px] font-semibold text-rose-500 hover:underline inline-flex items-center gap-1"
-                                 >
-                                   <MapPin className="h-3 w-3" /> View large map
-                                 </a>
-                               )}
-                             </div>
-                           )}
+                            <div className="mt-3 p-3 border rounded-xl bg-secondary/5 space-y-2 w-full max-w-md">
+                              <div className="flex items-center gap-1.5">
+                                <MapPin className="h-3.5 w-3.5 text-rose-500" />
+                                <span className="text-xs font-semibold text-foreground">Location: {booking.tutorAddress}</span>
+                              </div>
+                              <div className="relative w-full h-32 overflow-hidden rounded-lg border bg-secondary/20 shadow-inner">
+                                <iframe
+                                  title="Demo Map Preview"
+                                  width="100%"
+                                  height="100%"
+                                  style={{ border: 0 }}
+                                  loading="lazy"
+                                  src={`https://maps.google.com/maps?q=${encodeURIComponent(booking.tutorAddress + ", " + (booking.tutorCity || ""))}&t=&z=14&ie=UTF8&iwloc=&output=embed`}
+                                />
+                              </div>
+                              {booking.tutorGoogleMapsUrl && (
+                                <a
+                                  href={booking.tutorGoogleMapsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] font-semibold text-rose-500 hover:underline inline-flex items-center gap-1"
+                                >
+                                  <MapPin className="h-3 w-3" /> View large map
+                                </a>
+                              )}
+                            </div>
+                          )}
                           {booking.rescheduleRequest && booking.rescheduleRequest.status === 'pending' && (
                             booking.rescheduleRequest.requestedBy === 'Tutor' ? (
                               <div className="w-full mt-3 p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl space-y-2">
                                 <div className="flex items-center justify-between">
                                   <span className="text-xs font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
-                                    <Clock className="h-4 w-4 text-amber-600" /> Tutor Requested Reschedule
+                                    <Clock className="h-4 w-4 text-amber-600 animate-pulse" /> Tutor Selected New Date & Time
                                   </span>
                                   <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-bold">
-                                    ACTION REQUIRED
+                                    STUDENT / PARENT OK REQUIRED
                                   </Badge>
                                 </div>
-                                <p className="text-xs text-amber-950 dark:text-amber-100">
-                                  <strong>Proposed New Time:</strong> <span className="font-bold text-primary">{booking.rescheduleRequest.requestedTiming}</span>
+                                <div className="p-3 bg-card rounded-lg border border-amber-200 dark:border-amber-800/60 space-y-1">
+                                  <p className="text-xs text-muted-foreground">Tutor selected this new date and time for your demo class:</p>
+                                  <p className="text-sm font-extrabold text-primary">
+                                    📅 {booking.rescheduleRequest.requestedTiming}
+                                  </p>
+                                  {booking.rescheduleRequest.reason && (
+                                    <p className="text-[11px] text-muted-foreground italic pt-0.5">Note: &ldquo;{booking.rescheduleRequest.reason}&rdquo;</p>
+                                  )}
+                                </div>
+                                <p className="text-xs text-foreground font-medium">
+                                  Click <strong>OK</strong> from student/parents to confirm and save these details to your schedule.
                                 </p>
-                                {booking.rescheduleRequest.reason && (
-                                  <p className="text-[11px] text-muted-foreground italic">Reason: "{booking.rescheduleRequest.reason}"</p>
-                                )}
                                 <div className="flex items-center gap-2 pt-1">
-                                  <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-8" onClick={() => handleApproveReschedule(booking._id)}>
-                                    <Check className="h-3.5 w-3.5 mr-1" /> Accept New Time
+                                  <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs h-8 px-3 shadow-xs" onClick={() => handleApproveReschedule(booking._id)}>
+                                    <Check className="h-3.5 w-3.5 mr-1" /> OK - Confirm & Save Details
                                   </Button>
                                   <Button size="sm" variant="outline" className="text-rose-600 border-rose-200 hover:bg-rose-50 text-xs h-8" onClick={() => {
                                     setDecliningBooking(booking);
@@ -1294,72 +1432,71 @@ const StudentDashboard = () => {
                         <div className="flex flex-col items-start sm:items-end gap-3 w-full sm:w-auto">
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-muted-foreground font-medium">STATUS:</span>
-                            <Badge variant="outline" className={`px-3 py-1 border-none ${
-                               booking.status === 'confirmed' ? 'bg-green-100 text-green-700' :
-                               booking.status === 'completed' ? 'bg-blue-100 text-blue-700' :
-                               booking.status === 'pending' ? 'bg-amber-100 text-amber-700' :
-                               'bg-red-100 text-red-700'
-                             }`}>
+                            <Badge variant="outline" className={`px-3 py-1 border-none ${booking.status === 'confirmed' ? 'bg-green-100 text-green-700' :
+                                booking.status === 'completed' ? 'bg-blue-100 text-blue-700' :
+                                  booking.status === 'pending' ? 'bg-amber-100 text-amber-700' :
+                                    'bg-red-100 text-red-700'
+                              }`}>
                               {booking.status.toUpperCase()}
                             </Badge>
                           </div>
-                          
+
                           <div className="flex flex-wrap gap-2 w-full sm:w-auto mt-2 sm:mt-0">
                             {(booking.status === 'confirmed' || booking.status === 'pending') && (
-                               <>
-                                 {booking.status === 'confirmed' && !(booking.utcTiming ? new Date(booking.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(booking.timing)) && (
-                                   <Button
-                                     size="sm"
-                                     className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white shadow-md flex items-center gap-1 animate-pulse"
-                                     asChild
-                                   >
-                                     <a
-                                       href={getMeetingHref(booking.meetingLink, booking._id, profileName, user?.email || '', booking.subject, booking.tutorGoogleMeetLink)}
-                                       target="_blank"
-                                       rel="noopener noreferrer"
-                                     >
-                                       <Video className="h-4 w-4" /> Join Demo Room
-                                     </a>
-                                   </Button>
-                                 )}
-                                 {!(booking.utcTiming ? new Date(booking.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(booking.timing)) && (
-                                   <>
-                                     {(!booking.rescheduleRequest || booking.rescheduleRequest.status !== 'pending') && (
-                                       <Button 
-                                         size="sm" 
-                                         variant="outline" 
-                                         className="w-full sm:w-auto text-primary border-primary/30 hover:bg-primary/5 font-semibold text-xs" 
-                                         onClick={() => {
-                                           setReschedulingBooking(booking);
-                                           setIsRescheduleDialogOpen(true);
-                                         }}
-                                       >
-                                         <Clock className="h-3.5 w-3.5 mr-1" /> Reschedule
-                                       </Button>
-                                     )}
-                                     <Button size="sm" variant="outline" className="w-full sm:w-auto text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200" onClick={() => {
-                                        setCancellingBookingId(booking._id);
-                                        setIsCancelDialogOpen(true);
-                                      }}>Cancel Demo</Button>
-                                   </>
-                                 )}
-                               </>
+                              <>
+                                {booking.status === 'confirmed' && !(booking.utcTiming ? new Date(booking.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(booking.timing)) && (
+                                  <Button
+                                    size="sm"
+                                    className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white shadow-md flex items-center gap-1 animate-pulse"
+                                    asChild
+                                  >
+                                    <a
+                                      href={getMeetingHref(booking.meetingLink, booking._id, profileName, user?.email || '', booking.subject, booking.tutorGoogleMeetLink)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      <Video className="h-4 w-4" /> Join Demo Room
+                                    </a>
+                                  </Button>
+                                )}
+                                {!(booking.utcTiming ? new Date(booking.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(booking.timing)) && (
+                                  <>
+                                    {(!booking.rescheduleRequest || booking.rescheduleRequest.status !== 'pending') && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="w-full sm:w-auto text-primary border-primary/30 hover:bg-primary/5 font-semibold text-xs"
+                                        onClick={() => {
+                                          setReschedulingBooking(booking);
+                                          setIsRescheduleDialogOpen(true);
+                                        }}
+                                      >
+                                        <Clock className="h-3.5 w-3.5 mr-1" /> Reschedule
+                                      </Button>
+                                    )}
+                                    <Button size="sm" variant="outline" className="w-full sm:w-auto text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200" onClick={() => {
+                                      setCancellingBookingId(booking._id);
+                                      setIsCancelDialogOpen(true);
+                                    }}>Cancel Demo</Button>
+                                  </>
+                                )}
+                              </>
                             )}
                             {booking.status === 'completed' && (
-                                <>
-                                  {!booking.isRated && (
-                                     <Button size="sm" variant="secondary" className="w-full sm:w-auto text-yellow-600 bg-yellow-50 hover:bg-yellow-100" onClick={() => {
-                                       setRatingBookingId(booking._id);
-                                       setRatingTutorId(booking.tutorId);
-                                       setIsRatingDialogOpen(true);
-                                     }}>
-                                       <Star className="h-4 w-4 mr-1" fill="currentColor"/> Rate
-                                     </Button>
-                                  )}
-                                  <Button asChild size="sm" className="w-full sm:w-auto bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-md">
-                                    <Link to={`/tutors/${booking.tutorId}`}>Enroll & Pay</Link>
+                              <>
+                                {!booking.isRated && (
+                                  <Button size="sm" variant="secondary" className="w-full sm:w-auto text-yellow-600 bg-yellow-50 hover:bg-yellow-100" onClick={() => {
+                                    setRatingBookingId(booking._id);
+                                    setRatingTutorId(booking.tutorId);
+                                    setIsRatingDialogOpen(true);
+                                  }}>
+                                    <Star className="h-4 w-4 mr-1" fill="currentColor" /> Rate
                                   </Button>
-                                </>
+                                )}
+                                <Button asChild size="sm" className="w-full sm:w-auto bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-md">
+                                  <Link to={`/tutors/${booking.tutorId}`}>Enroll & Pay</Link>
+                                </Button>
+                              </>
                             )}
                           </div>
                         </div>
@@ -1379,7 +1516,7 @@ const StudentDashboard = () => {
               </CardHeader>
               <CardContent className="p-6">
                 {loadingBookings ? (
-                   <div className="py-4"><Skeleton className="h-32 w-full rounded-xl" /></div>
+                  <div className="py-4"><Skeleton className="h-32 w-full rounded-xl" /></div>
                 ) : paymentHistory.length === 0 ? (
                   <div className="py-16 text-center text-muted-foreground bg-secondary/10 rounded-2xl border border-dashed mt-4">
                     <CreditCard className="mx-auto mb-4 h-16 w-16 opacity-30 text-emerald-500" />
@@ -1641,11 +1778,10 @@ const StudentDashboard = () => {
                                       })}
                                     </td>
                                     <td className="px-6 py-4 whitespace-nowrap">
-                                      <Badge className={`border-none font-semibold text-[11px] ${
-                                        isCredit 
-                                          ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400' 
+                                      <Badge className={`border-none font-semibold text-[11px] ${isCredit
+                                          ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
                                           : 'bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400'
-                                      }`}>
+                                        }`}>
                                         {isCredit ? (
                                           <span className="flex items-center gap-1"><ArrowDownLeft className="h-3 w-3" /> Credit</span>
                                         ) : (
@@ -1656,9 +1792,8 @@ const StudentDashboard = () => {
                                     <td className="px-6 py-4 text-xs font-medium text-foreground">
                                       {txn.description}
                                     </td>
-                                    <td className={`px-6 py-4 text-xs font-bold text-right whitespace-nowrap ${
-                                      isCredit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
-                                    }`}>
+                                    <td className={`px-6 py-4 text-xs font-bold text-right whitespace-nowrap ${isCredit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                                      }`}>
                                       {isCredit ? `+₹${txn.amount}` : `-₹${txn.amount}`}
                                     </td>
                                   </tr>
@@ -1782,6 +1917,42 @@ const StudentDashboard = () => {
                     </Select>
                   </div>
 
+                  <div className="space-y-2">
+                    <Label htmlFor="studentBoard" className="text-sm font-semibold">Board</Label>
+                    <Select
+                      value={profileStudentBoard}
+                      onValueChange={(value) => {
+                        setProfileStudentBoard(value);
+                        if (value !== "State") setProfileStudentState("");
+                      }}
+                    >
+                      <SelectTrigger id="studentBoard" className="bg-secondary/20 border-border/50">
+                        <SelectValue placeholder="Select your board" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {STUDENT_BOARD_OPTIONS.map((board) => (
+                          <SelectItem key={board} value={board}>{board}</SelectItem>
+                        ))}
+                        {!STUDENT_BOARD_OPTIONS.includes(profileStudentBoard) && profileStudentBoard && (
+                          <SelectItem value={profileStudentBoard}>{profileStudentBoard}</SelectItem>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {profileStudentBoard === "State" && (
+                    <div className="space-y-2">
+                      <Label htmlFor="studentState" className="text-sm font-semibold">Which State?</Label>
+                      <Input
+                        id="studentState"
+                        value={profileStudentState}
+                        onChange={(e) => setProfileStudentState(e.target.value)}
+                        maxLength={100}
+                        placeholder="Enter your state"
+                        required
+                      />
+                    </div>
+                  )}
+
                   {/* Subject Interests Section */}
                   <div className="space-y-3 pt-2 border-t border-border/40">
                     <Label className="text-sm font-semibold flex items-center justify-between">
@@ -1826,11 +1997,10 @@ const StudentDashboard = () => {
                                   setProfileSubjectInterests(prev => [...prev, sub]);
                                 }
                               }}
-                              className={`text-xs px-2.5 py-1 rounded-full border transition-all cursor-pointer ${
-                                isSelected 
-                                  ? "bg-primary text-primary-foreground border-primary shadow-sm font-semibold" 
+                              className={`text-xs px-2.5 py-1 rounded-full border transition-all cursor-pointer ${isSelected
+                                  ? "bg-primary text-primary-foreground border-primary shadow-sm font-semibold"
                                   : "bg-background hover:bg-secondary text-muted-foreground border-border/60"
-                              }`}
+                                }`}
                             >
                               {isSelected ? "✓ " : "+ "}{sub}
                             </button>
@@ -1889,13 +2059,14 @@ const StudentDashboard = () => {
                     </Select>
                   </div>
                   <Button type="submit" disabled={isUpdatingProfile} className="w-full sm:w-auto shadow-md rounded-full px-8">
-                    {isUpdatingProfile ? "Saving..." : <><Save className="mr-2 h-4 w-4"/> Save Profile & Recommendations</>}
+                    {isUpdatingProfile ? "Saving..." : <><Save className="mr-2 h-4 w-4" /> Save Profile & Recommendations</>}
                   </Button>
                 </form>
               </CardContent>
             </Card>
           </TabsContent>
         </Tabs>
+        </div>
       </div>
 
       {/* Rating Dialog */}
@@ -1961,7 +2132,7 @@ const StudentDashboard = () => {
                 </SelectContent>
               </Select>
             </div>
-            
+
             {cancelReasonType === "Other" && (
               <div className="w-full space-y-2 animate-in fade-in duration-200">
                 <Label htmlFor="customCancelReason" className="text-xs text-muted-foreground">Specify Reason</Label>

@@ -8,11 +8,13 @@ interface UserInfo {
   full_name: string;
   phone?: string;
   student_class?: string;
+  student_board?: string;
+  student_state?: string;
   student_name?: string;
   student_or_parent?: string;
   interested_subject?: string;
   subject_interests?: string[];
-  role: 'admin' | 'hr' | 'student' | 'tutor';
+  role: 'admin' | 'hr' | 'coordinator' | 'student' | 'tutor';
   [key: string]: any;
 }
 

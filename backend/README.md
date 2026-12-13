@@ -109,6 +109,7 @@ backend/
 └── scripts/                    # Admin CLI & Seeding Scripts
     ├── createAdmin.js          # Provision platform admin user
     ├── createHRAccount.js      # Provision HR / Finance user
+    ├── createCoordinatorAccount.js # Provision coordinator dashboard user
     ├── seedTutor.js            # Seed mock tutors across Indian cities
     ├── seedCredentials.js      # Seed demo student/tutor credentials
     ├── getAdminRefreshToken.js # Generate Google OAuth2 refresh token
@@ -121,7 +122,7 @@ backend/
 
 | Model | Schema File | Key Fields & Attributes | Description |
 | :--- | :--- | :--- | :--- |
-| **`User`** | [`userSchema.js`](file:///c:/Users/saira/Downloads/teach-grow-guide/backend/schemas/userSchema.js) | `email`, `password` (Bcrypt), `full_name`, `role` (*student, tutor, admin, hr*), `referralCode`, `referredBy`, `walletBalance`, `walletHistory` | Stores user credentials, role identity, and financial wallet credit balance. |
+| **`User`** | [`userSchema.js`](file:///c:/Users/saira/Downloads/teach-grow-guide/backend/schemas/userSchema.js) | `email`, `password` (Bcrypt), `full_name`, `role` (*student, tutor, admin, hr, coordinator*), `referralCode`, `referredBy`, `walletBalance`, `walletHistory` | Stores user credentials, role identity, and financial wallet credit balance. |
 | **`Tutor`** | [`tutorSchema.js`](file:///c:/Users/saira/Downloads/teach-grow-guide/backend/schemas/tutorSchema.js) | `userId`, `name`, `subjects`, `subjectRates`, `pricingHistory`, `status` (*pending, approved, rejected*), `availability`, `demoSlots`, `googleTokens`, `paymentDetails`, `payoutHistory` | Stores complete educator profiles, dynamic rates, Google OAuth tokens, and banking details. |
 | **`Booking`** | [`bookingSchema.js`](file:///c:/Users/saira/Downloads/teach-grow-guide/backend/schemas/bookingSchema.js) | `tutorId`, `studentId`, `subject`, `timing`, `utcTiming`, `status` (*confirmed, enrolled, completed, cancelled*), `meetingLink`, `sessions`, `rescheduleRequest` | Manages scheduled classes, Google Meet links, session statuses, and reschedule workflows. |
 | **`CoursePayment`** | [`coursePaymentSchema.js`](file:///c:/Users/saira/Downloads/teach-grow-guide/backend/schemas/coursePaymentSchema.js) | `studentId`, `purchaseType` (*assessment, full_course*), `amountPaid`, `shortlisted`, `assessmentScore`, `assessmentAnswers` | Records AI Future Skills cohort enrollments, entrance assessment answers, and scores. |
@@ -238,6 +239,9 @@ node scripts/createAdmin.js
 
 # Create HR / Finance Account
 node scripts/createHRAccount.js
+
+# Provision the coordinator account (set COORDINATOR_EMAIL and COORDINATOR_PASSWORD first)
+npm run create-coordinator
 
 # Seed Mock Verified Tutors
 node scripts/seedTutor.js

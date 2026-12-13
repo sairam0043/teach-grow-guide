@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Calendar, Users, Clock, DollarSign, BookOpen, AlertCircle, Save, CheckCircle, PlusCircle, Check, Video, Sparkles, Trash2, GraduationCap, Award, Settings, Briefcase, Gift, Copy, CreditCard, Eye, EyeOff, ShieldCheck, ShieldAlert, ArrowRight, Landmark, MessageSquare, Image as ImageIcon, FileText, Camera, Upload, X, Loader2, ExternalLink, Languages } from "lucide-react";
+import { Calendar, Users, Clock, DollarSign, BookOpen, AlertCircle, Save, CheckCircle, PlusCircle, Check, Video, Sparkles, Trash2, GraduationCap, Award, Settings, Briefcase, Gift, Copy, CreditCard, Eye, EyeOff, ShieldCheck, ShieldAlert, ArrowRight, Landmark, MessageSquare, Image as ImageIcon, FileText, Camera, Upload, X, Loader2, ExternalLink, Languages, Play, UserCheck } from "lucide-react";
+import { canUserManageVideo, parseVideoUrl, GalleryVideo, GalleryImage } from "@/lib/videoHelper";
 import { CLASS_TAUGHT_OPTIONS, BOARD_TAUGHT_OPTIONS } from "@/pages/RegisterTutor";
 import { PREFERRED_LANGUAGE_OPTIONS } from "@/constants/languages";
 import TutorPayoutProfileForm from "@/components/payouts/TutorPayoutProfileForm";
@@ -23,6 +24,7 @@ import { parsePhoneString, validatePhoneInput } from "@/constants/countryCodes";
 import { fetchTutorStats, updateTutorAvailability } from "@/redux/slices/dashboardSlice";
 import { updateUser } from "@/redux/slices/authSlice";
 import { RootState, AppDispatch } from "@/redux/store";
+import TutorBatchDashboard from "@/components/batches/TutorBatchDashboard";
 import { toast } from "@/components/ui/sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import API_URL from "@/config/api";
@@ -33,6 +35,7 @@ import { detectUserTimeZone, COMMON_TIMEZONES, formatBookingTime, formatSessionD
 import { getMeetingHref } from "@/utils/meeting";
 import { RescheduleDialog, DeclineRescheduleDialog } from "@/components/booking/RescheduleDialog";
 import TutorVerificationBooking from "@/components/tutor/TutorVerificationBooking";
+import TutorAttendanceManager from "@/components/tutor/TutorAttendanceManager";
 
 const parseTimingStringToDate = (timingStr: string): Date | null => {
   try {
@@ -147,6 +150,29 @@ const TutorDashboard = () => {
     return "demos";
   });
 
+  const navigateToTab = (tab: string) => {
+    setActiveTab(tab);
+    setTimeout(() => {
+      const trigger = document.querySelector(`[data-tab="${tab}"]`) as HTMLElement;
+      if (trigger) {
+        const tabsList = trigger.closest('[role="tablist"]') as HTMLElement;
+        if (tabsList) {
+          const listRect = tabsList.getBoundingClientRect();
+          const trigRect = trigger.getBoundingClientRect();
+          const targetLeft = Math.max(
+            0,
+            tabsList.scrollLeft + (trigRect.left - listRect.left) - (listRect.width / 2) + (trigRect.width / 2)
+          );
+          tabsList.scrollTo({ left: targetLeft, behavior: "smooth" });
+        }
+      }
+      const tabsElement = document.getElementById("tutor-tabs-container");
+      if (tabsElement) {
+        tabsElement.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 60);
+  };
+
   const [activeChatUserId, setActiveChatUserId] = useState<string | undefined>(() => {
     const saved = sessionStorage.getItem("active_chat_user_id");
     if (saved) {
@@ -172,6 +198,11 @@ const TutorDashboard = () => {
   const [loadingBookings, setLoadingBookings] = useState(true);
   const [expandedBookingId, setExpandedBookingId] = useState<string | null>(null);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+  const [expandedStudentNotesId, setExpandedStudentNotesId] = useState<string | null>(null);
+  const [studentNotes, setStudentNotes] = useState<Record<string, { _id: string; note: string; createdAt: string }[]>>({});
+  const [studentNoteDrafts, setStudentNoteDrafts] = useState<Record<string, string>>({});
+  const [loadingStudentNotesId, setLoadingStudentNotesId] = useState<string | null>(null);
+  const [savingStudentNoteId, setSavingStudentNoteId] = useState<string | null>(null);
 
   const [isGoogleConnected, setIsGoogleConnected] = useState(false);
   const [checkingGoogle, setCheckingGoogle] = useState(true);
@@ -542,6 +573,15 @@ const TutorDashboard = () => {
   const [customSubjectInput, setCustomSubjectInput] = useState(false);
   const [newSubjectCategory, setNewSubjectCategory] = useState("Academic");
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [galleryVideos, setGalleryVideos] = useState<GalleryVideo[]>([]);
+  const [galleryImages, setGalleryImages] = useState<GalleryImage[]>([]);
+  const [mediaGalleryEnabled, setMediaGalleryEnabled] = useState(true);
+  const [showcaseTab, setShowcaseTab] = useState<'videos' | 'photos'>('videos');
+  const [newVideoUrl, setNewVideoUrl] = useState("");
+  const [newVideoTitle, setNewVideoTitle] = useState("");
+  const [isVideoUploading, setIsVideoUploading] = useState(false);
+  const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
+  const [newPhotoCaption, setNewPhotoCaption] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string>("");
   const [selectedDocFile, setSelectedDocFile] = useState<File | null>(null);
@@ -645,6 +685,18 @@ const TutorDashboard = () => {
             mode: getFormattedMode(res.data.mode),
           });
           setWorkExperience(res.data.workExperience || []);
+          if (res.data.mediaGallery) {
+            setGalleryVideos(res.data.mediaGallery.videos || []);
+            setGalleryImages(res.data.mediaGallery.images || []);
+            setMediaGalleryEnabled(res.data.mediaGallery.isEnabled !== false);
+          } else if (res.data.introVideo?.url) {
+            setGalleryVideos([{
+              url: res.data.introVideo.url,
+              embedUrl: res.data.introVideo.embedUrl,
+              title: res.data.introVideo.title || `Introduction with ${res.data.name}`,
+              provider: res.data.introVideo.provider
+            }]);
+          }
           setSelectedClasses(res.data.classesTaught || []);
           setSelectedBoards(res.data.boardsTaught || []);
           setSelectedLanguages(res.data.languages || []);
@@ -894,7 +946,17 @@ const TutorDashboard = () => {
         photo: uploadedPhotoUrl,
         verificationDocument: uploadedDocUrl,
         timezone: tutorTimezone,
-        workExperience
+        workExperience,
+        mediaGallery: canUserManageVideo(user, tutorProfile) ? {
+          videos: galleryVideos,
+          images: galleryImages,
+          isEnabled: mediaGalleryEnabled
+        } : undefined,
+        introVideo: canUserManageVideo(user, tutorProfile) && galleryVideos.length > 0 ? {
+          url: galleryVideos[0].url,
+          title: galleryVideos[0].title || "",
+          isEnabled: mediaGalleryEnabled
+        } : undefined
       };
 
       console.log("[DEBUG] handleProfileUpdate: payload=", payload);
@@ -950,6 +1012,68 @@ const TutorDashboard = () => {
 
   // Extract unique students
   const uniqueStudents = Array.from(new Map(enrolledClasses.map(cls => [cls.studentId, cls])).values());
+
+  const handleToggleStudentNotes = async (studentId: string) => {
+    if (expandedStudentNotesId === studentId) {
+      setExpandedStudentNotesId(null);
+      return;
+    }
+
+    setExpandedStudentNotesId(studentId);
+    setLoadingStudentNotesId(studentId);
+    try {
+      const tutorId = tutorProfile?._id || tutorProfile?.id;
+      const token = localStorage.getItem("auth_token");
+      if (!tutorId || !token) {
+        throw new Error("Tutor authentication is required to load student notes.");
+      }
+      const res = await axios.get(
+        `${API_URL}/dashboard/tutor/${tutorId}/students/${studentId}/notes`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setStudentNotes(prev => ({ ...prev, [studentId]: res.data.notes || [] }));
+    } catch (err: any) {
+      console.error("Failed to load student notes:", err);
+      toast.error(err.response?.data?.message || err.message || "Failed to load student notes.");
+    } finally {
+      setLoadingStudentNotesId(null);
+    }
+  };
+
+  const handleAddStudentNote = async (student: any) => {
+    const note = (studentNoteDrafts[student.studentId] || "").trim();
+    if (!note) {
+      toast.error("Write a note before saving.");
+      return;
+    }
+
+    const tutorId = tutorProfile?._id || tutorProfile?.id;
+    const token = localStorage.getItem("auth_token");
+    if (!tutorId || !token) {
+      toast.error("Tutor authentication is required to save student notes.");
+      return;
+    }
+
+    setSavingStudentNoteId(student.studentId);
+    try {
+      const res = await axios.post(
+        `${API_URL}/dashboard/tutor/${tutorId}/students/${student.studentId}/notes`,
+        { note },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setStudentNotes(prev => ({
+        ...prev,
+        [student.studentId]: [res.data.note, ...(prev[student.studentId] || [])]
+      }));
+      setStudentNoteDrafts(prev => ({ ...prev, [student.studentId]: "" }));
+      toast.success("Student note saved.");
+    } catch (err: any) {
+      console.error("Failed to save student note:", err);
+      toast.error(err.response?.data?.message || err.message || "Failed to save student note.");
+    } finally {
+      setSavingStudentNoteId(null);
+    }
+  };
 
   const photoSrc =
     resolveAssetUrl(tutorProfile?.photo) ||
@@ -1053,7 +1177,7 @@ const TutorDashboard = () => {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => setActiveTab("profile")}
+                  onClick={() => navigateToTab("profile")}
                   className="w-full sm:w-auto border-amber-500/30 hover:bg-amber-500/10 text-foreground font-semibold text-xs rounded-xl h-9 gap-1.5 shadow-sm"
                 >
                   <Settings className="h-3.5 w-3.5" />
@@ -1061,7 +1185,7 @@ const TutorDashboard = () => {
                 </Button>
                 <Button
                   size="sm"
-                  onClick={() => setActiveTab("messages")}
+                  onClick={() => navigateToTab("messages")}
                   className="w-full sm:w-auto bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white font-bold text-xs rounded-xl h-9 gap-1.5 shadow-md shadow-amber-600/20"
                 >
                   <MessageSquare className="h-3.5 w-3.5" />
@@ -1080,7 +1204,7 @@ const TutorDashboard = () => {
               <span>Account Pending Approval</span>
               <Button
                 size="sm"
-                onClick={() => setActiveTab("verification")}
+                onClick={() => navigateToTab("verification")}
                 className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs h-8 px-3 rounded-lg shadow-sm gap-1.5"
               >
                 <Calendar className="h-3.5 w-3.5" /> Book Verification Slot with Admin
@@ -1109,7 +1233,7 @@ const TutorDashboard = () => {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setActiveTab("profile")}
+                  onClick={() => navigateToTab("profile")}
                   className="mx-1 h-8 px-3 border-rose-200 dark:border-rose-900 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg text-xs shadow-sm inline-flex items-center gap-1.5 cursor-pointer align-middle transition-all"
                 >
                   <Settings className="h-3.5 w-3.5" />
@@ -1141,7 +1265,7 @@ const TutorDashboard = () => {
             </div>
             <Button
               size="sm"
-              onClick={() => setActiveTab("messages")}
+              onClick={() => navigateToTab("messages")}
               className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm hover:shadow-indigo-500/20 shrink-0 gap-1.5 self-end sm:self-center"
             >
               <MessageSquare className="h-4 w-4" /> Open Messages
@@ -1158,7 +1282,7 @@ const TutorDashboard = () => {
           ].map((stat) => (
             <Card
               key={stat.label}
-              onClick={() => setActiveTab(stat.tab)}
+              onClick={() => navigateToTab(stat.tab)}
               className="border-none shadow-md hover:shadow-xl transition-all duration-300 cursor-pointer hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary hover:bg-secondary/10"
             >
               <CardContent className="flex items-center gap-5 p-6">
@@ -1180,10 +1304,19 @@ const TutorDashboard = () => {
           ))}
         </div>
 
+        <div id="tutor-tabs-container" className="scroll-mt-6">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-8">
           <TabsList className="bg-secondary/50 p-1 rounded-xl shadow-sm border mb-4 h-auto justify-start w-full overflow-x-auto whitespace-nowrap">
             <TabsTrigger value="demos" className="rounded-lg px-6 py-2.5 shrink-0">Demo Requests</TabsTrigger>
             <TabsTrigger value="schedule" className="rounded-lg px-6 py-2.5 shrink-0">Class Schedule</TabsTrigger>
+            <TabsTrigger value="batches" className="rounded-lg px-6 py-2.5 shrink-0 flex items-center gap-1.5 font-bold text-purple-700 dark:text-purple-300">
+              <Users className="h-4 w-4 text-purple-600" />
+              My Group Batches
+            </TabsTrigger>
+            <TabsTrigger value="attendance" className="rounded-lg px-6 py-2.5 shrink-0 flex items-center gap-1.5">
+              <UserCheck className="h-4 w-4 text-emerald-600" />
+              Attendance
+            </TabsTrigger>
             <TabsTrigger value="students" className="rounded-lg px-6 py-2.5 shrink-0">Students</TabsTrigger>
             <TabsTrigger value="availability" className="rounded-lg px-6 py-2.5 shrink-0">Availability</TabsTrigger>
             <TabsTrigger 
@@ -1282,12 +1415,28 @@ const TutorDashboard = () => {
                               </p>
                             </div>
                           )}
-                          <p className="text-sm text-muted-foreground mt-2 flex items-center gap-2">
-                            <Calendar className="h-4 w-4" /> {formatBookingTime(booking, tutorTimezone)}
+                          <div className="text-sm text-muted-foreground mt-2 flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReschedulingBooking(booking);
+                                setIsRescheduleDialogOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 text-sm text-foreground hover:text-primary transition-colors group cursor-pointer text-left bg-secondary/30 hover:bg-primary/10 border border-border/60 hover:border-primary/40 px-2.5 py-1 rounded-lg shadow-xs"
+                              title="Click date to open date toggle & reschedule"
+                            >
+                              <Calendar className="h-4 w-4 text-primary group-hover:scale-110 transition-transform" />
+                              <span className="font-bold underline decoration-primary/40 underline-offset-2 group-hover:decoration-primary">
+                                {formatBookingTime(booking, tutorTimezone)}
+                              </span>
+                              <Badge variant="outline" className="text-[10px] bg-background text-primary border-primary/30 font-semibold ml-1">
+                                Change Date ▾
+                              </Badge>
+                            </button>
                             {['confirmed', 'pending'].includes(booking.status) && (booking.utcTiming ? new Date(booking.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(booking.timing)) && (
                               <Badge className="bg-green-100 text-green-700 hover:bg-green-200 border-none ml-2">Past Demo</Badge>
                             )}
-                          </p>
+                          </div>
                           {booking.rescheduleRequest && booking.rescheduleRequest.status === 'pending' && (
                             booking.rescheduleRequest.requestedBy === 'Student' ? (
                               <div className="w-full mt-3 p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl space-y-2">
@@ -1523,7 +1672,18 @@ const TutorDashboard = () => {
                                             #{sIdx + 1}
                                           </div>
                                           <div>
-                                            <p className="font-bold text-sm text-foreground">{formattedSession.date}</p>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setReschedulingBooking(cls);
+                                                setIsRescheduleDialogOpen(true);
+                                              }}
+                                              className="text-left group cursor-pointer hover:underline decoration-primary/40 flex items-center gap-1.5"
+                                              title="Click date to open date toggle & reschedule"
+                                            >
+                                              <span className="font-bold text-sm text-foreground group-hover:text-primary transition-colors">{formattedSession.date}</span>
+                                              <span className="text-[10px] text-primary underline">Change ▾</span>
+                                            </button>
                                             <p className="text-xs text-muted-foreground font-medium flex items-center gap-1 mt-0.5"><Clock className="h-3 w-3" /> Time: {formattedSession.time}</p>
                                           </div>
                                         </div>
@@ -1650,12 +1810,38 @@ const TutorDashboard = () => {
 
                           <div className="mt-auto pt-4 border-t flex flex-col sm:flex-row gap-3 justify-between items-start sm:items-center">
                             <span className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                              <Clock className="h-4 w-4" /> {formatBookingTime(cls, tutorTimezone)}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReschedulingBooking(cls);
+                                  setIsRescheduleDialogOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1.5 text-sm text-foreground hover:text-primary transition-colors group cursor-pointer text-left bg-secondary/30 hover:bg-primary/10 border border-border/60 hover:border-primary/40 px-2.5 py-1 rounded-lg shadow-xs"
+                                title="Click date to open date toggle & reschedule"
+                              >
+                                <Clock className="h-4 w-4 text-primary group-hover:scale-110 transition-transform" />
+                                <span className="font-bold underline decoration-primary/40 underline-offset-2 group-hover:decoration-primary">
+                                  {formatBookingTime(cls, tutorTimezone)}
+                                </span>
+                                <Badge variant="outline" className="text-[10px] bg-background text-primary border-primary/30 font-semibold ml-1">
+                                  Change Date ▾
+                                </Badge>
+                              </button>
                               {(cls.utcTiming ? new Date(cls.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(cls.timing)) && (
                                 <Badge className="bg-green-100 text-green-700 hover:bg-green-200 border-none ml-2">Past Class</Badge>
                               )}
                             </span>
                             <div className="flex flex-wrap gap-2">
+                              {(cls.utcTiming ? new Date(cls.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(cls.timing)) && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="w-full sm:w-auto text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 font-semibold text-xs"
+                                  onClick={() => navigateToTab("attendance")}
+                                >
+                                  <UserCheck className="h-3.5 w-3.5 mr-1" /> Class Attendance
+                                </Button>
+                              )}
                               {(!cls.rescheduleRequest || cls.rescheduleRequest.status !== 'pending') && !(cls.utcTiming ? new Date(cls.utcTiming).getTime() + 2 * 3600 * 1000 < Date.now() : isBookingPast(cls.timing)) && (
                                 <Button
                                   size="sm"
@@ -1695,6 +1881,21 @@ const TutorDashboard = () => {
             </Card>
           </TabsContent>
 
+          <TabsContent value="batches">
+            <TutorBatchDashboard
+              tutorId={tutorProfile?._id || tutorProfile?.id || ""}
+              tutorName={tutorProfile?.name || name || "Tutor"}
+            />
+          </TabsContent>
+
+          <TabsContent value="attendance">
+            <TutorAttendanceManager
+              tutorId={tutorProfile?._id || tutorProfile?.id || user?.id || ""}
+              tutorName={tutorProfile?.name || name || "Tutor"}
+              tutorTimezone={tutorTimezone}
+            />
+          </TabsContent>
+
           <TabsContent value="students">
             <Card className="shadow-md border-border/50">
               <CardHeader className="bg-secondary/20 border-b pb-4">
@@ -1711,14 +1912,73 @@ const TutorDashboard = () => {
                 ) : (
                   <div className="grid gap-4 mt-4 sm:grid-cols-2 lg:grid-cols-3">
                     {uniqueStudents.map((cls: any) => (
-                      <div key={cls.studentId} className="flex items-center gap-4 bg-card p-4 rounded-xl border shadow-sm">
-                        <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-lg">
-                          {cls.studentName.charAt(0).toUpperCase()}
+                      <div key={cls.studentId} className="bg-card p-4 rounded-xl border shadow-sm">
+                        <div className="flex items-center gap-4">
+                          <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-lg shrink-0">
+                            {cls.studentName.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-foreground">{cls.studentName}</p>
+                            <p className="text-xs text-muted-foreground mt-0.5">Enrolled Subject: {cls.subject}</p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="font-semibold text-foreground">{cls.studentName}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">Enrolled Subject: {cls.subject}</p>
-                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="mt-4 w-full"
+                          onClick={() => handleToggleStudentNotes(cls.studentId)}
+                        >
+                          <MessageSquare className="h-4 w-4 mr-2" />
+                          {expandedStudentNotesId === cls.studentId ? "Hide Notes & Remarks" : "Notes & Remarks"}
+                        </Button>
+
+                        {expandedStudentNotesId === cls.studentId && (
+                          <div className="mt-4 space-y-3 border-t pt-4">
+                            <Label htmlFor={`student-note-${cls.studentId}`} className="text-xs font-semibold">
+                              Add a note or remark
+                            </Label>
+                            <Textarea
+                              id={`student-note-${cls.studentId}`}
+                              value={studentNoteDrafts[cls.studentId] || ""}
+                              onChange={(e) => setStudentNoteDrafts(prev => ({ ...prev, [cls.studentId]: e.target.value }))}
+                              maxLength={3000}
+                              placeholder="Add a private note about this student..."
+                              className="min-h-[90px] text-sm"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="w-full"
+                              disabled={savingStudentNoteId === cls.studentId || !(studentNoteDrafts[cls.studentId] || "").trim()}
+                              onClick={() => handleAddStudentNote(cls)}
+                            >
+                              {savingStudentNoteId === cls.studentId ? (
+                                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Saving...</>
+                              ) : (
+                                <><PlusCircle className="h-4 w-4 mr-2" /> Save Note</>
+                              )}
+                            </Button>
+
+                            <div className="space-y-2 pt-1">
+                              <p className="text-xs font-semibold text-muted-foreground">Previous notes</p>
+                              {loadingStudentNotesId === cls.studentId ? (
+                                <p className="text-xs text-muted-foreground">Loading notes...</p>
+                              ) : (studentNotes[cls.studentId] || []).length === 0 ? (
+                                <p className="text-xs text-muted-foreground">No notes yet.</p>
+                              ) : (
+                                (studentNotes[cls.studentId] || []).map((entry) => (
+                                  <div key={entry._id} className="rounded-lg bg-secondary/30 p-3">
+                                    <p className="text-sm whitespace-pre-wrap break-words">{entry.note}</p>
+                                    <p className="text-[11px] text-muted-foreground mt-2">
+                                      {new Date(entry.createdAt).toLocaleString()}
+                                    </p>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2363,6 +2623,337 @@ const TutorDashboard = () => {
                           <p className="text-xs text-muted-foreground">
                             Your direct Google Meet link for online classes and demo sessions. When students book sessions with you, this meeting link will be automatically used.
                           </p>
+                        </div>
+                      )}
+
+                      {/* Exclusive Tutor Multi-Media Portfolio Showcase (Videos & Photos) */}
+                      {canUserManageVideo(user, tutorProfile) && (
+                        <div className="space-y-4 border-2 border-indigo-500/30 dark:border-indigo-500/20 rounded-2xl p-5 bg-gradient-to-br from-indigo-50/50 via-background to-purple-50/30 dark:from-indigo-950/20 dark:via-background dark:to-purple-950/10 shadow-sm relative overflow-hidden">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3 border-indigo-200/50 dark:border-indigo-800/30">
+                            <div className="flex items-center gap-2.5">
+                              <div className="h-9 w-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md">
+                                <Play className="h-4 w-4 fill-white" />
+                              </div>
+                              <div>
+                                <h4 className="font-extrabold text-base text-foreground flex items-center gap-2">
+                                  Teaching Portfolio & Media Showcase
+                                  <Badge className="bg-gradient-to-r from-indigo-600 to-purple-600 text-white text-[10px] px-2 py-0 border-0">
+                                    VIP Feature
+                                  </Badge>
+                                </h4>
+                                <p className="text-xs text-muted-foreground">
+                                  Add multiple teaching demo videos and photo achievements to showcase on your profile & search cards.
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <Label htmlFor="gallery-enabled" className="text-xs font-semibold cursor-pointer">
+                                {mediaGalleryEnabled ? "Showcase Active" : "Showcase Hidden"}
+                              </Label>
+                              <input
+                                id="gallery-enabled"
+                                type="checkbox"
+                                checked={mediaGalleryEnabled}
+                                onChange={(e) => setMediaGalleryEnabled(e.target.checked)}
+                                className="h-4 w-4 rounded accent-indigo-600 cursor-pointer"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Sub-Tabs: Videos & Photos */}
+                          <div className="flex items-center gap-2 border-b border-border/40 pb-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowcaseTab('videos')}
+                              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                                showcaseTab === 'videos'
+                                  ? 'bg-primary text-primary-foreground shadow-sm'
+                                  : 'bg-secondary/40 text-muted-foreground hover:text-foreground'
+                              }`}
+                            >
+                              <Video className="h-4 w-4" />
+                              Videos ({galleryVideos.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowcaseTab('photos')}
+                              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                                showcaseTab === 'photos'
+                                  ? 'bg-primary text-primary-foreground shadow-sm'
+                                  : 'bg-secondary/40 text-muted-foreground hover:text-foreground'
+                              }`}
+                            >
+                              <ImageIcon className="h-4 w-4" />
+                              Photos & Notes ({galleryImages.length})
+                            </button>
+                          </div>
+
+                          {/* Tab 1: Multiple Videos */}
+                          {showcaseTab === 'videos' && (
+                            <div className="space-y-4">
+                              {/* Existing Videos List */}
+                              {galleryVideos.length > 0 && (
+                                <div className="space-y-2">
+                                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                                    Your Videos Playlist ({galleryVideos.length}):
+                                  </p>
+                                  <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+                                    {galleryVideos.map((vid, idx) => {
+                                      const parsed = parseVideoUrl(vid.url);
+                                      return (
+                                        <div
+                                          key={idx}
+                                          className="flex items-center justify-between gap-3 bg-background p-3 rounded-xl border border-border shadow-sm"
+                                        >
+                                          <div className="flex items-center gap-3 min-w-0">
+                                            <div className="h-10 w-16 bg-secondary/80 rounded-lg overflow-hidden shrink-0 flex items-center justify-center relative">
+                                              {vid.thumbnail ? (
+                                                <img src={vid.thumbnail} alt="" className="w-full h-full object-cover" />
+                                              ) : (
+                                                <Play className="h-4 w-4 text-primary" />
+                                              )}
+                                              <span className="absolute bottom-0.5 right-0.5 text-[9px] bg-black/70 text-white px-1 rounded font-bold">
+                                                #{idx + 1}
+                                              </span>
+                                            </div>
+                                            <div className="min-w-0">
+                                              <p className="text-xs font-bold text-foreground truncate">
+                                                {vid.title || `Video #${idx + 1}`}
+                                              </p>
+                                              <p className="text-[11px] text-muted-foreground truncate">
+                                                {vid.url}
+                                              </p>
+                                            </div>
+                                          </div>
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="sm"
+                                              onClick={() => {
+                                                setGalleryVideos(prev => prev.filter((_, i) => i !== idx));
+                                                toast.info("Video removed. Click 'Update Public Profile' to save.");
+                                              }}
+                                              className="h-8 w-8 p-0 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20"
+                                            >
+                                              <Trash2 className="h-4 w-4" />
+                                            </Button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Add New Video Sub-Form */}
+                              <div className="border border-border/80 bg-background/80 rounded-xl p-4 space-y-3">
+                                <p className="text-xs font-extrabold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                                  <PlusCircle className="h-3.5 w-3.5" /> Add New Video to Playlist
+                                </p>
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                  <div className="space-y-1 sm:col-span-2">
+                                    <Label className="text-xs font-bold text-foreground">Video Title</Label>
+                                    <Input
+                                      placeholder="e.g. Concept Walkthrough: Integration & Calculus"
+                                      value={newVideoTitle}
+                                      onChange={(e) => setNewVideoTitle(e.target.value)}
+                                      className="text-xs bg-background"
+                                    />
+                                  </div>
+                                  <div className="space-y-1 sm:col-span-2">
+                                    <Label className="text-xs font-bold text-foreground">Video URL (YouTube, Vimeo, Google Drive, or Direct link)</Label>
+                                    <div className="flex gap-2">
+                                      <Input
+                                        placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                                        value={newVideoUrl}
+                                        onChange={(e) => setNewVideoUrl(e.target.value)}
+                                        className="text-xs bg-background"
+                                      />
+                                      <Button
+                                        type="button"
+                                        disabled={!newVideoUrl.trim()}
+                                        onClick={() => {
+                                          if (!newVideoUrl.trim()) return;
+                                          const parsed = parseVideoUrl(newVideoUrl);
+                                          setGalleryVideos(prev => [
+                                            ...prev,
+                                            {
+                                              url: newVideoUrl.trim(),
+                                              embedUrl: parsed.embedUrl,
+                                              title: newVideoTitle.trim() || `Lesson ${prev.length + 1}`,
+                                              provider: parsed.provider,
+                                              thumbnail: parsed.thumbnail
+                                            }
+                                          ]);
+                                          setNewVideoUrl("");
+                                          setNewVideoTitle("");
+                                          toast.success("Video added to playlist! Click 'Update Public Profile' to save.");
+                                        }}
+                                        className="shrink-0 text-xs font-bold"
+                                      >
+                                        Add Video
+                                      </Button>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Or Upload Video File */}
+                                <div className="pt-2 border-t border-border/40">
+                                  <Label className="text-xs font-bold text-muted-foreground flex items-center gap-1.5 mb-1.5">
+                                    <Upload className="h-3.5 w-3.5" /> Or Upload MP4/WebM Video File (Max 30MB)
+                                  </Label>
+                                  <Input
+                                    type="file"
+                                    accept="video/mp4,video/webm,video/quicktime"
+                                    disabled={isVideoUploading}
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      if (!file) return;
+                                      if (file.size > 30 * 1024 * 1024) {
+                                        toast.error("Video file size exceeds 30MB limit.");
+                                        return;
+                                      }
+                                      setIsVideoUploading(true);
+                                      const formData = new FormData();
+                                      formData.append("video", file);
+                                      try {
+                                        toast.loading("Uploading video file...");
+                                        const upRes = await axios.post(`${API_URL}/upload/video`, formData);
+                                        toast.dismiss();
+                                        if (upRes.data?.url) {
+                                          setGalleryVideos(prev => [
+                                            ...prev,
+                                            {
+                                              url: upRes.data.url,
+                                              embedUrl: upRes.data.url,
+                                              title: newVideoTitle.trim() || file.name.replace(/\.[^/.]+$/, ""),
+                                              provider: 'upload'
+                                            }
+                                          ]);
+                                          setNewVideoTitle("");
+                                          toast.success("Video uploaded and added to playlist!");
+                                        }
+                                      } catch (err: any) {
+                                        toast.dismiss();
+                                        toast.error(err.response?.data?.message || "Failed to upload video");
+                                      } finally {
+                                        setIsVideoUploading(false);
+                                      }
+                                    }}
+                                    className="text-xs bg-background cursor-pointer"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Tab 2: Multiple Photos & Notes */}
+                          {showcaseTab === 'photos' && (
+                            <div className="space-y-4">
+                              {/* Existing Photos Grid */}
+                              {galleryImages.length > 0 && (
+                                <div className="space-y-2">
+                                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                                    Uploaded Photos & Notes ({galleryImages.length}):
+                                  </p>
+                                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[350px] overflow-y-auto pr-1">
+                                    {galleryImages.map((img, idx) => (
+                                      <div
+                                        key={idx}
+                                        className="group relative aspect-square rounded-xl overflow-hidden border border-border shadow-sm bg-secondary/20"
+                                      >
+                                        <img
+                                          src={resolveAssetUrl(img.url)}
+                                          alt={img.caption || ""}
+                                          className="w-full h-full object-cover"
+                                        />
+                                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="destructive"
+                                            onClick={() => {
+                                              setGalleryImages(prev => prev.filter((_, i) => i !== idx));
+                                              toast.info("Photo removed. Click 'Update Public Profile' to save.");
+                                            }}
+                                            className="h-8 w-8 p-0"
+                                          >
+                                            <Trash2 className="h-4 w-4" />
+                                          </Button>
+                                        </div>
+                                        {img.caption && (
+                                          <div className="absolute inset-x-0 bottom-0 bg-black/60 p-1 text-[10px] text-white truncate">
+                                            {img.caption}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Upload New Photos Sub-Form */}
+                              <div className="border border-border/80 bg-background/80 rounded-xl p-4 space-y-3">
+                                <p className="text-xs font-extrabold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                                  <PlusCircle className="h-3.5 w-3.5" /> Upload Photos / Certificates / Whiteboard Notes
+                                </p>
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                  <div className="space-y-1 sm:col-span-2">
+                                    <Label className="text-xs font-bold text-foreground">Optional Photo Caption</Label>
+                                    <Input
+                                      placeholder="e.g. Mathematics state award certificate / Whiteboard session summary"
+                                      value={newPhotoCaption}
+                                      onChange={(e) => setNewPhotoCaption(e.target.value)}
+                                      className="text-xs bg-background"
+                                    />
+                                  </div>
+                                  <div className="space-y-1 sm:col-span-2">
+                                    <Label className="text-xs font-bold text-foreground">Select Photo(s) (JPEG, PNG, WebP)</Label>
+                                    <Input
+                                      type="file"
+                                      multiple
+                                      accept="image/*"
+                                      disabled={isUploadingPhotos}
+                                      onChange={async (e) => {
+                                        const files = e.target.files;
+                                        if (!files || files.length === 0) return;
+                                        setIsUploadingPhotos(true);
+                                        toast.loading(`Uploading ${files.length} photo(s)...`);
+                                        const newPhotos: GalleryImage[] = [];
+
+                                        try {
+                                          for (let i = 0; i < files.length; i++) {
+                                            const formData = new FormData();
+                                            formData.append("photo", files[i]);
+                                            const upRes = await axios.post(`${API_URL}/upload/photo`, formData);
+                                            if (upRes.data?.url) {
+                                              newPhotos.push({
+                                                url: upRes.data.url,
+                                                caption: newPhotoCaption.trim()
+                                              });
+                                            }
+                                          }
+                                          toast.dismiss();
+                                          if (newPhotos.length > 0) {
+                                            setGalleryImages(prev => [...prev, ...newPhotos]);
+                                            setNewPhotoCaption("");
+                                            toast.success(`${newPhotos.length} photo(s) uploaded successfully! Click 'Update Public Profile' to save.`);
+                                          }
+                                        } catch (err: any) {
+                                          toast.dismiss();
+                                          toast.error(err.response?.data?.message || "Failed to upload photo(s)");
+                                        } finally {
+                                          setIsUploadingPhotos(false);
+                                        }
+                                      }}
+                                      className="text-xs bg-background cursor-pointer"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -3263,6 +3854,7 @@ const TutorDashboard = () => {
             </Card>
           </TabsContent>
         </Tabs>
+        </div>
       </div>
 
       {/* Rejection Reason Dialog */}

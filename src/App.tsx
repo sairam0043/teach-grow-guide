@@ -14,6 +14,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import InternetConnectionAlert from "@/components/InternetConnectionAlert";
 import Index from "./pages/Index";
 import BrowseTutors from "./pages/BrowseTutors";
+import GroupBatches from "./pages/GroupBatches";
 import TutorProfile from "./pages/TutorProfile";
 import About from "./pages/About";
 import Contact from "./pages/Contact";
@@ -28,12 +29,14 @@ import StudentDashboard from "./pages/dashboard/StudentDashboard";
 import TutorDashboard from "./pages/dashboard/TutorDashboard";
 import AdminDashboard from "./pages/dashboard/AdminDashboard";
 import HRDashboard from "./pages/dashboard/HRDashboard";
+import CoordinatorDashboard from "./pages/dashboard/CoordinatorDashboard";
 import RecentlyViewed from "./pages/RecentlyViewed";
 import NotFound from "./pages/NotFound";
 import ApproveBooking from "./pages/ApproveBooking";
 import TutorWelcome from "./pages/TutorWelcome";
 import GoogleCallback from "./pages/GoogleCallback";
 import CustomServiceChatbot from "@/components/CustomServiceChatbot";
+import PromoVideoGenerator from "./pages/PromoVideoGenerator";
 
 const queryClient = new QueryClient();
 
@@ -82,7 +85,7 @@ const App = () => {
       (response) => response,
       (error) => {
         const config = error?.config;
-        const isBackgroundOrSilent = 
+        const isBackgroundOrSilent =
           config?.headers?.['x-skip-network-alert'] === 'true' ||
           (typeof config?.url === 'string' && (
             config.url.includes('/messages/inbox') ||
@@ -150,17 +153,20 @@ const App = () => {
                 <Routes>
                   <Route path="/" element={<Index />} />
                   <Route path="/tutors" element={<BrowseTutors />} />
+                  <Route path="/batches" element={<GroupBatches />} />
                   <Route path="/tutors/:id" element={<TutorProfile />} />
                   <Route path="/about" element={<About />} />
                   <Route path="/contact" element={<Contact />} />
+                  <Route path="/promo-video" element={<PromoVideoGenerator />} />
+                  <Route path="/create-video" element={<PromoVideoGenerator />} />
                   <Route path="/ai-program" element={<Navigate to="/" replace />} />
-                  <Route 
-                    path="/ai-program/enroll" 
-                    element={<Navigate to="/" replace />} 
+                  <Route
+                    path="/ai-program/enroll"
+                    element={<Navigate to="/" replace />}
                   />
-                  <Route 
-                    path="/ai-program/take-assessment/:paymentId" 
-                    element={<Navigate to="/" replace />} 
+                  <Route
+                    path="/ai-program/take-assessment/:paymentId"
+                    element={<Navigate to="/" replace />}
                   />
                   <Route path="/terms" element={<Terms />} />
                   <Route path="/privacy" element={<Terms />} />
@@ -190,6 +196,10 @@ const App = () => {
                   <Route
                     path="/dashboard/hr"
                     element={<ProtectedRoute allowedRoles={["admin", "hr"]}><HRDashboard /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/dashboard/coordinator"
+                    element={<ProtectedRoute allowedRoles={["coordinator"]}><CoordinatorDashboard /></ProtectedRoute>}
                   />
                   <Route
                     path="/hr/payouts"

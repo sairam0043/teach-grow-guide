@@ -1,6 +1,4 @@
-if (process.env.NODE_ENV !== 'production') {
-  require('dotenv').config();
-}
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
@@ -16,6 +14,8 @@ const messageRoutes = require('./routes/messageRoutes');
 const chatbotRoutes = require('./routes/chatbotRoutes');
 const visitorRoutes = require('./routes/visitorRoutes');
 const customServiceRoutes = require('./routes/CustomServiceRequest');
+const attendanceRoutes = require('./routes/attendanceRoutes');
+const batchRoutes = require('./routes/batchRoutes');
 
 const app = express();
 
@@ -154,6 +154,8 @@ app.use('/api/chatbot', chatbotRoutes);
 app.use('/api/visitors', visitorRoutes);
 app.use('/api/custom-service', customServiceRoutes);
 app.use('/api/custom-service-request', customServiceRoutes);
+app.use('/api/attendance', attendanceRoutes);
+app.use('/api/batches', batchRoutes);
 
 app.get('/api/health', (_req, res) => {
   res.status(200).json({ status: 'ok', service: 'cuvasol-backend' });

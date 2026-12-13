@@ -1,9 +1,12 @@
 import { Link } from "react-router-dom";
-import { Star, MapPin, Monitor, Users, CalendarDays, CheckCircle2, Scale, Check, Languages } from "lucide-react";
+import { useState } from "react";
+import { Star, MapPin, Monitor, Users, CalendarDays, CheckCircle2, Scale, Check, Languages, Play, Image as ImageIcon } from "lucide-react";
+import { TutorVideoModal } from "@/components/tutors/TutorVideoModal";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { Tutor } from "@/data/mockTutors";
 import { resolveAssetUrl } from "@/lib/assetUrl";
+import { formatExperience } from "@/lib/utils";
 import { useCurrency } from "@/contexts/CurrencyContext";
 
 interface TutorCardProps {
@@ -13,6 +16,12 @@ interface TutorCardProps {
 }
 
 const TutorCard = ({ tutor, isCompared = false, onToggleCompare }: TutorCardProps) => {
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
+  const introVideo = (tutor as any).introVideo;
+  const mediaGallery = (tutor as any).mediaGallery;
+  const hasVideos = !!((mediaGallery?.videos && mediaGallery.videos.length > 0) || (introVideo && introVideo.url && introVideo.isEnabled !== false));
+  const hasImages = !!(mediaGallery?.images && mediaGallery.images.length > 0);
+  const hasMediaShowcase = (hasVideos || hasImages) && (mediaGallery?.isEnabled !== false);
   const { formatPrice } = useCurrency();
 
   const photoSrc =
@@ -64,6 +73,31 @@ const TutorCard = ({ tutor, isCompared = false, onToggleCompare }: TutorCardProp
           />
         )}
         
+        {hasMediaShowcase && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsVideoModalOpen(true);
+            }}
+            className="absolute bottom-3 left-3 z-10 px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-lg bg-red-600/90 hover:bg-red-600 text-white backdrop-blur-md transition-all hover:scale-105 active:scale-95 group-hover:ring-2 ring-red-400"
+            title="Watch Teaching Portfolio & Showcase"
+          >
+            {hasVideos ? (
+              <>
+                <Play className="h-3 w-3 fill-white" />
+                <span>Portfolio</span>
+              </>
+            ) : (
+              <>
+                <ImageIcon className="h-3.5 w-3.5 text-white" />
+                <span>Photos ({mediaGallery?.images?.length || 1})</span>
+              </>
+            )}
+          </button>
+        )}
+
         {/* Top Compare Button overlay on image */}
         {onToggleCompare && (
           <button
@@ -98,10 +132,12 @@ const TutorCard = ({ tutor, isCompared = false, onToggleCompare }: TutorCardProp
             <div className="flex items-center gap-1.5">
               <h3 className="font-serif text-lg text-card-foreground capitalize">{tutor.name}</h3>
               {tutor.isVerified && (
-                <CheckCircle2 className="h-4 w-4 fill-blue-500 text-white shrink-0" title="Verified Tutor" />
+                <span title="Verified Tutor" className="inline-flex items-center">
+                  <CheckCircle2 className="h-4 w-4 fill-blue-500 text-white shrink-0" />
+                </span>
               )}
             </div>
-            <p className="text-sm text-muted-foreground">{tutor.experience} years experience</p>
+            <p className="text-sm text-muted-foreground">{formatExperience(tutor.experience)}</p>
           </div>
           {tutor.rating > 0 && (
             <div className="flex items-center gap-1 text-sm">
@@ -197,6 +233,13 @@ const TutorCard = ({ tutor, isCompared = false, onToggleCompare }: TutorCardProp
           </Button>
         </div>
       </div>
+      {hasMediaShowcase && (
+        <TutorVideoModal
+          isOpen={isVideoModalOpen}
+          onClose={() => setIsVideoModalOpen(false)}
+          tutor={tutor as any}
+        />
+      )}
     </div>
   );
 };

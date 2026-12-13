@@ -166,7 +166,33 @@ const tutorSchema = new mongoose.Schema({
 
     submittedAt: { type: Date },
     updatedAt: { type: Date }
-  }
+  },
+  introVideo: {
+    url: { type: String, default: "" },
+    embedUrl: { type: String, default: "" },
+    title: { type: String, default: "" },
+    provider: { type: String, enum: ['youtube', 'vimeo', 'drive', 'direct', 'upload', ''], default: '' },
+    thumbnail: { type: String, default: "" },
+    isEnabled: { type: Boolean, default: true },
+    updatedAt: { type: Date, default: Date.now }
+  },
+  mediaGallery: {
+    videos: [{
+      url: { type: String, required: true },
+      embedUrl: { type: String, default: "" },
+      title: { type: String, default: "" },
+      provider: { type: String, default: "youtube" },
+      thumbnail: { type: String, default: "" },
+      createdAt: { type: Date, default: Date.now }
+    }],
+    images: [{
+      url: { type: String, required: true },
+      caption: { type: String, default: "" },
+      createdAt: { type: Date, default: Date.now }
+    }],
+    isEnabled: { type: Boolean, default: true }
+  },
+  hasVideoFeature: { type: Boolean, default: false }
 }, { timestamps: true });
  
 tutorSchema.pre('save', function() {

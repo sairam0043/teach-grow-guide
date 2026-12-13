@@ -12,6 +12,7 @@ import {
   COUNTRY_CODES,
   CountryCode,
   DEFAULT_COUNTRY,
+  findCountryByCode,
   findCountryByDialCode,
   parsePhoneString,
   validatePhoneInput
@@ -47,25 +48,42 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
   // Sync internal state if external value changes (e.g. form reset or prefill)
   useEffect(() => {
     if (value !== undefined) {
+      if (!value) {
+        if (nationalNumber) {
+          setNationalNumber("");
+        }
+        return;
+      }
       const p = parsePhoneString(value);
       // Only sync if different to avoid typing jitter
       const currentFull = dialCode === "+" ? `+${nationalNumber}` : `${dialCode} ${nationalNumber}`.trim();
       if (value.trim() !== currentFull.trim()) {
         setDialCode(p.dialCode);
         setNationalNumber(p.nationalNumber);
-        setCountry(p.country);
+        if (country.dialCode !== p.dialCode) {
+          setCountry(p.country);
+        }
       }
     }
   }, [value]);
 
-  const handleCountryChange = (newDialCode: string) => {
-    setDialCode(newDialCode);
-    const newCountry = findCountryByDialCode(newDialCode);
+  const handleCountryChange = (newCountryCode: string) => {
+    const newCountry = findCountryByCode(newCountryCode);
     setCountry(newCountry);
+    setDialCode(newCountry.dialCode);
     setTouched(true);
 
-    const validation = validatePhoneInput(newDialCode, nationalNumber);
-    onChange(validation.fullPhone, validation.isValid);
+    const trimmedNumber = nationalNumber.slice(0, newCountry.maxLength);
+    if (trimmedNumber !== nationalNumber) {
+      setNationalNumber(trimmedNumber);
+    }
+
+    const validation = validatePhoneInput(newCountry.dialCode, trimmedNumber);
+    const fullPhone = trimmedNumber
+      ? (newCountry.dialCode === "+" ? `+${trimmedNumber}` : `${newCountry.dialCode} ${trimmedNumber}`)
+      : newCountry.dialCode;
+
+    onChange(fullPhone, validation.isValid);
   };
 
   const handleNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -82,7 +100,11 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
     setNationalNumber(trimmed);
 
     const validation = validatePhoneInput(dialCode, trimmed);
-    onChange(validation.fullPhone, validation.isValid);
+    const fullPhone = trimmed
+      ? (dialCode === "+" ? `+${trimmed}` : `${dialCode} ${trimmed}`)
+      : dialCode;
+
+    onChange(fullPhone, validation.isValid);
   };
 
   const validation = validatePhoneInput(dialCode, nationalNumber);
@@ -101,7 +123,7 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
 
       <div className="flex items-stretch rounded-md shadow-sm">
         {/* Country Code Selector */}
-        <Select value={dialCode} onValueChange={handleCountryChange} disabled={disabled}>
+        <Select value={country.code} onValueChange={handleCountryChange} disabled={disabled}>
           <SelectTrigger 
             className="w-[110px] sm:w-[125px] shrink-0 rounded-r-none border-r-0 focus:ring-0 focus:ring-offset-0 bg-secondary/30 hover:bg-secondary/50 font-medium text-xs sm:text-sm px-2.5 transition-colors"
             aria-label="Select country calling code"
@@ -115,7 +137,7 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
           </SelectTrigger>
           <SelectContent className="max-h-[300px] w-[260px]">
             {COUNTRY_CODES.map((c) => (
-              <SelectItem key={`${c.code}-${c.dialCode}`} value={c.dialCode} className="text-xs cursor-pointer py-2">
+              <SelectItem key={c.code} value={c.code} className="text-xs cursor-pointer py-2">
                 <div className="flex items-center gap-2.5">
                   <span className="text-base leading-none">{c.flag}</span>
                   <span className="font-bold text-foreground min-w-[42px]">{c.dialCode}</span>

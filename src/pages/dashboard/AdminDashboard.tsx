@@ -1,6 +1,6 @@
-import { useEffect, useState, useRef, Fragment, useMemo } from "react";
+import { useCallback, useEffect, useState, useRef, Fragment, useMemo } from "react";
 import { Link } from "react-router-dom";
-import { Users, BookOpen, CreditCard, CheckCircle, XCircle, Clock, Shield, Star, DollarSign, Activity, Trash2, ChevronDown, ChevronUp, Calendar, History, Percent, Sparkles, MapPin, Video, MessageSquare, Globe, Search, FileText, GraduationCap, Award, Mail, Phone, Tag, Check, Landmark, ArrowUpRight, Trophy, Copy, SlidersHorizontal, Download, TrendingUp, UserCheck, Eye, Gift, Camera, Upload, Image, Loader2, ExternalLink, Languages, PlusCircle, Pencil } from "lucide-react";
+import { Users, BookOpen, CreditCard, CheckCircle, XCircle, Clock, Shield, Star, DollarSign, Activity, Trash2, ChevronDown, ChevronUp, Calendar, History, Percent, Sparkles, MapPin, Video, MessageSquare, Globe, Search, FileText, GraduationCap, Award, Mail, Phone, Tag, Check, Landmark, ArrowUpRight, Trophy, Copy, SlidersHorizontal, Download, TrendingUp, UserCheck, Eye, Gift, Camera, Upload, Image, Loader2, ExternalLink, Languages, PlusCircle, Pencil, Bell } from "lucide-react";
 import { PREFERRED_LANGUAGE_OPTIONS } from "@/constants/languages";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import PayoutBatchPanel from "@/components/payouts/PayoutBatchPanel";
@@ -26,15 +26,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuth } from "@/contexts/AuthContext";
 import { InternationalPhoneInput } from "@/components/ui/international-phone-input";
 import { parsePhoneString, validatePhoneInput } from "@/constants/countryCodes";
+import { STUDENT_BOARD_OPTIONS } from "@/constants/studentBoards";
 import ChatPanel from "@/components/chat/ChatPanel";
 import AdminConversationViewer from "@/components/chat/AdminConversationViewer";
 import CustomServiceRequestsViewer from "@/components/admin/CustomServiceRequestsViewer";
 import AdminAvailabilityManager from "@/components/admin/AdminAvailabilityManager";
+import AdminBatchManager from "@/components/admin/AdminBatchManager";
 import { format, parse } from "date-fns";
 import { getTimeZoneAbbreviation, COMMON_TIMEZONES } from "@/utils/timezone";
 import { getMeetingHref } from "@/utils/meeting";
 import { RescheduleDialog } from "@/components/booking/RescheduleDialog";
 import { getSpellingSuggestion } from "@/utils/spellingSuggestion";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 const CLASS_TAUGHT_OPTIONS = [
   "Class 1 - 5 (Primary)",
@@ -103,13 +106,143 @@ const STUDENT_HEARD_ABOUT_US_OPTIONS = [
   "Other"
 ];
 
+type StudentAdminNote = {
+  _id?: string;
+  text: string;
+  createdAt?: string;
+};
+
+type AdminNotification = {
+  key: string;
+  title: string;
+  description: string;
+  occurredAt: string;
+  tab: "students" | "bookings" | "custom-services";
+};
+
+type StudentNotificationSource = {
+  _id?: string;
+  id?: string;
+  createdAt?: string;
+  full_name?: string;
+  email?: string;
+};
+
+type BookingNotificationSource = {
+  _id?: string;
+  id?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  studentId?: string;
+  studentName?: string;
+  subject?: string;
+  planType?: string;
+  tutorName?: string;
+  timing?: string;
+};
+
+type ServiceRequestNotificationSource = {
+  _id?: string;
+  id?: string;
+  createdAt?: string;
+  name?: string;
+  category?: string;
+};
+
+const ADMIN_NOTIFICATION_SEEN_KEY = "admin_dashboard_seen_notifications";
+
+const buildAdminNotifications = (
+  students: StudentNotificationSource[],
+  bookings: BookingNotificationSource[],
+  serviceRequests: ServiceRequestNotificationSource[],
+): AdminNotification[] => {
+  const notifications: AdminNotification[] = [];
+
+  students.forEach((student) => {
+    const id = student._id || student.id;
+    const occurredAt = student.createdAt ? new Date(student.createdAt) : null;
+    if (!id || !occurredAt || Number.isNaN(occurredAt.getTime())) return;
+
+    notifications.push({
+      key: `student:${id}:${occurredAt.toISOString()}`,
+      title: "New student registration",
+      description: `${student.full_name || student.email || "A student"} registered for an account.`,
+      occurredAt: occurredAt.toISOString(),
+      tab: "students",
+    });
+  });
+
+  bookings.forEach((booking) => {
+    if (booking.subject === "Verification Demo Class" || booking.studentId === "admin") return;
+
+    const id = booking._id || booking.id;
+    const createdAt = booking.createdAt ? new Date(booking.createdAt) : null;
+    const updatedAt = booking.updatedAt ? new Date(booking.updatedAt) : createdAt;
+    if (!id || !updatedAt || Number.isNaN(updatedAt.getTime())) return;
+
+    const isDemo = !booking.planType || String(booking.planType).toLowerCase().includes("demo");
+    const bookingType = isDemo ? "demo booking" : "class slot booking";
+    const isUpdated = Boolean(createdAt && updatedAt.getTime() > createdAt.getTime());
+    const occurredAt = updatedAt.toISOString();
+    const detail = `${booking.studentName || "A student"} booked ${booking.subject || "a class"}${booking.tutorName ? ` with ${booking.tutorName}` : ""}${booking.timing ? ` for ${booking.timing}` : ""}.`;
+
+    notifications.push({
+      key: `booking:${id}:${occurredAt}`,
+      title: `${isUpdated ? "Updated" : "New"} ${bookingType}`,
+      description: detail,
+      occurredAt,
+      tab: "bookings",
+    });
+  });
+
+  serviceRequests.forEach((request) => {
+    const id = request._id || request.id;
+    const occurredAt = request.createdAt ? new Date(request.createdAt) : null;
+    if (!id || !occurredAt || Number.isNaN(occurredAt.getTime())) return;
+
+    notifications.push({
+      key: `service:${id}:${occurredAt.toISOString()}`,
+      title: "New custom service request",
+      description: `${request.name || "A user"} submitted a ${String(request.category || "custom service").toLowerCase()} request.`,
+      occurredAt: occurredAt.toISOString(),
+      tab: "custom-services",
+    });
+  });
+
+  return notifications
+    .sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime())
+    .slice(0, 50);
+};
+
+const formatNotificationDate = (date: string) => {
+  const parsedDate = new Date(date);
+  return Number.isNaN(parsedDate.getTime()) ? "Time unavailable" : format(parsedDate, "MMM d, yyyy 'at' h:mm a");
+};
+
 const AdminDashboard = () => {
   const dispatch = useDispatch<AppDispatch>();
   const { user } = useAuth();
   const { adminStats, loading: statsLoading } = useSelector((state: RootState) => state.dashboard);
+  const { token } = useSelector((state: RootState) => state.auth);
   const [tutors, setTutors] = useState<any[]>([]);
   const [students, setStudents] = useState<any[]>([]);
   const [studentSearch, setStudentSearch] = useState("");
+  const [adminStudentName, setAdminStudentName] = useState("");
+  const [adminStudentEmail, setAdminStudentEmail] = useState("");
+  const [adminStudentPhone, setAdminStudentPhone] = useState("");
+  const [adminStudentPassword, setAdminStudentPassword] = useState("");
+  const [adminStudentClass, setAdminStudentClass] = useState("");
+  const [adminStudentBoard, setAdminStudentBoard] = useState("");
+  const [adminStudentOtherBoard, setAdminStudentOtherBoard] = useState("");
+  const [adminStudentSubject, setAdminStudentSubject] = useState("");
+  const [isRegisteringAdminStudent, setIsRegisteringAdminStudent] = useState(false);
+  const [activeAdminStudentAction, setActiveAdminStudentAction] = useState<"register" | "book" | null>(null);
+  const [adminBookingStudentId, setAdminBookingStudentId] = useState("");
+  const [adminBookingTutorId, setAdminBookingTutorId] = useState("");
+  const [adminBookingSubject, setAdminBookingSubject] = useState("");
+  const [adminBookingTopic, setAdminBookingTopic] = useState("");
+  const [adminBookingDate, setAdminBookingDate] = useState("");
+  const [isCreatingAdminBooking, setIsCreatingAdminBooking] = useState(false);
   const [approvedTutorSearch, setApprovedTutorSearch] = useState("");
   const [pendingTutorSearch, setPendingTutorSearch] = useState("");
   const [bookings, setBookings] = useState<any[]>([]);
@@ -129,12 +262,17 @@ const AdminDashboard = () => {
   const [editStudentEmail, setEditStudentEmail] = useState("");
   const [editStudentPhone, setEditStudentPhone] = useState("");
   const [editStudentClass, setEditStudentClass] = useState("");
+  const [editStudentBoard, setEditStudentBoard] = useState("");
+  const [editStudentOtherBoard, setEditStudentOtherBoard] = useState("");
+  const [editStudentState, setEditStudentState] = useState("");
   const [editStudentOrParent, setEditStudentOrParent] = useState("Student");
   const [editStudentChildName, setEditStudentChildName] = useState("");
   const [editStudentInterestedSubject, setEditStudentInterestedSubject] = useState("");
   const [editStudentTimezone, setEditStudentTimezone] = useState("Asia/Kolkata");
   const [editStudentHeardAboutUs, setEditStudentHeardAboutUs] = useState("");
   const [isSavingStudentProfile, setIsSavingStudentProfile] = useState(false);
+  const [studentAdminNote, setStudentAdminNote] = useState("");
+  const [isSavingStudentAdminNote, setIsSavingStudentAdminNote] = useState(false);
   const [selectedAssessmentPayment, setSelectedAssessmentPayment] = useState<any | null>(null);
   const [isAnswersDialogOpen, setIsAnswersDialogOpen] = useState(false);
   const [editedScores, setEditedScores] = useState<Record<string, number>>({});
@@ -181,6 +319,29 @@ const AdminDashboard = () => {
     return "approvals";
   });
 
+  const navigateToTab = (tab: string) => {
+    setActiveTab(tab);
+    setTimeout(() => {
+      const trigger = document.querySelector(`[data-tab="${tab}"]`) as HTMLElement;
+      if (trigger) {
+        const tabsList = trigger.closest('[role="tablist"]') as HTMLElement;
+        if (tabsList) {
+          const listRect = tabsList.getBoundingClientRect();
+          const trigRect = trigger.getBoundingClientRect();
+          const targetLeft = Math.max(
+            0,
+            tabsList.scrollLeft + (trigRect.left - listRect.left) - (listRect.width / 2) + (trigRect.width / 2)
+          );
+          tabsList.scrollTo({ left: targetLeft, behavior: "smooth" });
+        }
+      }
+      const tabsElement = document.getElementById("admin-tabs-container");
+      if (tabsElement) {
+        tabsElement.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 60);
+  };
+
   const [activeChatUserId, setActiveChatUserId] = useState<string | undefined>(() => {
     const saved = sessionStorage.getItem("active_chat_user_id");
     if (saved) {
@@ -204,6 +365,22 @@ const AdminDashboard = () => {
   });
 
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [notificationFetchError, setNotificationFetchError] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [seenNotificationKeys, setSeenNotificationKeys] = useState<string[] | null>(() => {
+    try {
+      const saved = localStorage.getItem(ADMIN_NOTIFICATION_SEEN_KEY);
+      if (!saved) return null;
+      const parsed: unknown = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === "string") : null;
+    } catch (error) {
+      console.error("Failed to load saved admin notifications:", error);
+      return null;
+    }
+  });
+  const seenNotificationKeysRef = useRef(seenNotificationKeys);
+  const notificationsOpenRef = useRef(false);
   const [selectedBookingForDetail, setSelectedBookingForDetail] = useState<any | null>(null);
   const [isBookingDetailDialogOpen, setIsBookingDetailDialogOpen] = useState(false);
   const [verificationDemoTiming, setVerificationDemoTiming] = useState("");
@@ -233,6 +410,88 @@ const AdminDashboard = () => {
   const [selectedReferrerForDetail, setSelectedReferrerForDetail] = useState<any | null>(null);
   const [isReferrerDetailDialogOpen, setIsReferrerDetailDialogOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  const saveSeenNotificationKeys = useCallback((keys: string[]) => {
+    const updatedKeys = Array.from(new Set([...(seenNotificationKeysRef.current || []), ...keys])).slice(-500);
+    seenNotificationKeysRef.current = updatedKeys;
+    setSeenNotificationKeys(updatedKeys);
+    try {
+      localStorage.setItem(ADMIN_NOTIFICATION_SEEN_KEY, JSON.stringify(updatedKeys));
+    } catch (error) {
+      console.error("Failed to save admin notification state:", error);
+    }
+  }, []);
+
+  const handleNotificationsOpenChange = (open: boolean) => {
+    notificationsOpenRef.current = open;
+    setIsNotificationsOpen(open);
+    if (open && seenNotificationKeysRef.current !== null) {
+      saveSeenNotificationKeys(notifications.map((notification) => notification.key));
+    }
+  };
+
+  const handleNotificationClick = (notification: AdminNotification) => {
+    setActiveTab(notification.tab);
+    setIsNotificationsOpen(false);
+    notificationsOpenRef.current = false;
+    saveSeenNotificationKeys(notifications.map((item) => item.key));
+  };
+
+  const unreadNotificationsCount = notifications.filter(
+    (notification) => !seenNotificationKeys?.includes(notification.key)
+  ).length;
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchNotifications = async () => {
+      if (document.hidden) return;
+
+      try {
+        const [studentsResponse, bookingsResponse, serviceRequestsResponse] = await Promise.all([
+          axios.get(`${API_URL}/dashboard/admin/students`, { headers: { "x-skip-network-alert": "true" } }),
+          axios.get(`${API_URL}/dashboard/admin/bookings`, { headers: { "x-skip-network-alert": "true" } }),
+          axios.get(`${API_URL}/custom-service`, { headers: { "x-skip-network-alert": "true" } }),
+        ]);
+
+        if (!Array.isArray(studentsResponse.data) || !Array.isArray(bookingsResponse.data)) {
+          throw new Error("Admin notification data was returned in an unexpected format.");
+        }
+
+        const serviceRequests = Array.isArray(serviceRequestsResponse.data?.requests)
+          ? serviceRequestsResponse.data.requests
+          : Array.isArray(serviceRequestsResponse.data)
+            ? serviceRequestsResponse.data
+            : null;
+        if (!serviceRequests) {
+          throw new Error("Custom service notifications were returned in an unexpected format.");
+        }
+
+        if (!isMounted) return;
+        const nextNotifications = buildAdminNotifications(
+          studentsResponse.data,
+          bookingsResponse.data,
+          serviceRequests,
+        );
+        setNotifications(nextNotifications);
+        setNotificationFetchError(false);
+
+        if (seenNotificationKeysRef.current === null || notificationsOpenRef.current) {
+          saveSeenNotificationKeys(nextNotifications.map((notification) => notification.key));
+        }
+      } catch (error) {
+        console.error("Failed to refresh admin notifications:", error);
+        if (isMounted) setNotificationFetchError(true);
+      }
+    };
+
+    void fetchNotifications();
+    const interval = setInterval(fetchNotifications, 30000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, [saveSeenNotificationKeys]);
 
   const fetchReferralsLeaderboard = async () => {
     try {
@@ -414,12 +673,43 @@ const AdminDashboard = () => {
     setEditStudentEmail(student.email || "");
     setEditStudentPhone(student.phone || "");
     setEditStudentClass(student.student_class || student.studentClass || "");
+    const currentBoard = student.student_board || student.studentBoard || "";
+    setEditStudentBoard(STUDENT_BOARD_OPTIONS.includes(currentBoard) ? currentBoard : currentBoard ? "Other" : "");
+    setEditStudentOtherBoard(STUDENT_BOARD_OPTIONS.includes(currentBoard) ? "" : currentBoard);
+    setEditStudentState(student.student_state || student.studentState || "");
     setEditStudentOrParent(student.student_or_parent || "Student");
     setEditStudentChildName(student.student_name || "");
     setEditStudentInterestedSubject(student.interested_subject || student.interestedSubject || student.subject || "");
     setEditStudentTimezone(student.timezone || "Asia/Kolkata");
     setEditStudentHeardAboutUs(student.heard_about_us || student.heardAboutUs || "");
+    setStudentAdminNote("");
     setIsStudentDetailDialogOpen(true);
+  };
+
+  const handleAddStudentAdminNote = async () => {
+    if (!selectedStudentForDetail) return;
+    const studentId = selectedStudentForDetail._id || selectedStudentForDetail.id;
+    const text = studentAdminNote.trim();
+    if (!studentId || !text) return;
+
+    setIsSavingStudentAdminNote(true);
+    try {
+      const res = await axios.post(`${API_URL}/dashboard/admin/students/${studentId}/notes`, { text });
+      const updatedNotes: StudentAdminNote[] = [...(selectedStudentForDetail.adminNotes || []), res.data.note];
+      setStudents(prev => prev.map(student =>
+        (student._id || student.id) === studentId ? { ...student, adminNotes: updatedNotes } : student
+      ));
+      setSelectedStudentForDetail(prev =>
+        prev && (prev._id || prev.id) === studentId ? { ...prev, adminNotes: updatedNotes } : prev
+      );
+      setStudentAdminNote("");
+      toast.success("Student note saved.");
+    } catch (err: any) {
+      console.error("Error saving student note:", err);
+      toast.error(err.response?.data?.message || err.message || "Failed to save student note");
+    } finally {
+      setIsSavingStudentAdminNote(false);
+    }
   };
 
   const handleSaveStudentDetail = async () => {
@@ -434,6 +724,16 @@ const AdminDashboard = () => {
 
     if (!editStudentEmail.trim()) {
       toast.error("Email address is required");
+      return;
+    }
+
+    if (editStudentBoard === "State" && !editStudentState.trim()) {
+      toast.error("Please enter the student's state");
+      return;
+    }
+
+    if (editStudentBoard === "Other" && !editStudentOtherBoard.trim()) {
+      toast.error("Please specify the student's school board");
       return;
     }
 
@@ -455,6 +755,8 @@ const AdminDashboard = () => {
         email: editStudentEmail.trim().toLowerCase(),
         phone: cleanPhone,
         student_class: editStudentClass,
+        student_board: editStudentBoard === "Other" ? editStudentOtherBoard.trim() : editStudentBoard,
+        student_state: editStudentBoard === "State" ? editStudentState.trim() : "",
         student_or_parent: editStudentOrParent,
         student_name: editStudentOrParent === "Parent" ? editStudentChildName.trim() : "",
         interested_subject: editStudentInterestedSubject.trim(),
@@ -773,6 +1075,104 @@ const AdminDashboard = () => {
     }
   };
 
+  const handleAdminStudentRegistration = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token) {
+      toast.error("Your admin session has expired. Please sign in again.");
+      return;
+    }
+    if (adminStudentPassword.length < 8) {
+      toast.error("Password must be at least 8 characters long.");
+      return;
+    }
+    if (adminStudentBoard === "Other" && !adminStudentOtherBoard.trim()) {
+      toast.error("Please specify the student's school board.");
+      return;
+    }
+
+    setIsRegisteringAdminStudent(true);
+    try {
+      const response = await axios.post(
+        `${API_URL}/dashboard/admin/students`,
+        {
+          full_name: adminStudentName,
+          email: adminStudentEmail,
+          phone: adminStudentPhone,
+          password: adminStudentPassword,
+          student_class: adminStudentClass,
+          student_board: adminStudentBoard === "Other" ? adminStudentOtherBoard.trim() : adminStudentBoard,
+          interested_subject: adminStudentSubject,
+        },
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      const student = response.data.student;
+      setStudents((currentStudents) => [student, ...currentStudents]);
+      setAdminBookingStudentId(student._id || student.id);
+      setAdminStudentName("");
+      setAdminStudentEmail("");
+      setAdminStudentPhone("");
+      setAdminStudentPassword("");
+      setAdminStudentClass("");
+      setAdminStudentBoard("");
+      setAdminStudentOtherBoard("");
+      setAdminStudentSubject("");
+      setActiveAdminStudentAction("book");
+      toast.success("Student account registered. You can now book them with a tutor.");
+    } catch (error) {
+      const message = axios.isAxiosError(error) && typeof error.response?.data?.message === "string"
+        ? error.response.data.message
+        : "Failed to register student.";
+      toast.error(message);
+    } finally {
+      setIsRegisteringAdminStudent(false);
+    }
+  };
+
+  const handleAdminStudentBooking = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token) {
+      toast.error("Your admin session has expired. Please sign in again.");
+      return;
+    }
+    const scheduledAt = new Date(adminBookingDate);
+    if (!adminBookingStudentId || !adminBookingTutorId || !adminBookingSubject.trim() || !adminBookingDate || Number.isNaN(scheduledAt.getTime())) {
+      toast.error("Select a student and tutor, and enter a subject and valid booking time.");
+      return;
+    }
+    if (scheduledAt <= new Date()) {
+      toast.error("Booking time must be in the future.");
+      return;
+    }
+
+    setIsCreatingAdminBooking(true);
+    try {
+      const response = await axios.post(
+        `${API_URL}/dashboard/admin/bookings`,
+        {
+          studentId: adminBookingStudentId,
+          tutorId: adminBookingTutorId,
+          subject: adminBookingSubject.trim(),
+          topicToLearn: adminBookingTopic.trim(),
+          timing: format(scheduledAt, "MMMM do, yyyy 'at' h:mm a"),
+          utcTiming: scheduledAt.toISOString(),
+        },
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      setBookings((currentBookings) => [response.data.booking, ...currentBookings]);
+      setAdminBookingSubject("");
+      setAdminBookingTopic("");
+      setAdminBookingDate("");
+      toast.success("Student booked with tutor successfully.");
+    } catch (error) {
+      const message = axios.isAxiosError(error) && typeof error.response?.data?.message === "string"
+        ? error.response.data.message
+        : "Failed to book student with tutor.";
+      toast.error(message);
+    } finally {
+      setIsCreatingAdminBooking(false);
+    }
+  };
+
   const fetchTutors = async () => {
     try {
       setLoading(true);
@@ -976,7 +1376,7 @@ const AdminDashboard = () => {
       "Full Name",
       "Email",
       "Contact",
-      "Class / Grade",
+      "Board",
       "Joined Date",
     ];
 
@@ -993,7 +1393,11 @@ const AdminDashboard = () => {
       student.full_name,
       student.email,
       student.phone,
-      student.student_class || student.studentClass,
+      (() => {
+        const board = student.student_board || student.studentBoard;
+        const state = student.student_state || student.studentState;
+        return board === "State" && state ? `${board} (${state})` : board;
+      })(),
       student.createdAt ? new Date(student.createdAt).toLocaleDateString() : "",
     ]);
 
@@ -1141,16 +1545,76 @@ const AdminDashboard = () => {
 
   return (
     <PageLayout>
-      <div className="container py-10 max-w-7xl">
-        <div className="mb-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div className="container py-6 sm:py-10 max-w-7xl min-w-0 w-full overflow-x-hidden">
+        <div className="mb-8 sm:mb-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
-            <h1 className="text-4xl font-extrabold tracking-tight bg-gradient-to-r from-primary to-indigo-600 bg-clip-text text-transparent">Admin Dashboard</h1>
-            <p className="text-base text-muted-foreground mt-1.5">Manage platform operations, verify tutor credentials, and track ledger analytics.</p>
+            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight bg-gradient-to-r from-primary to-indigo-600 bg-clip-text text-transparent">Admin Dashboard</h1>
+            <p className="text-xs sm:text-base text-muted-foreground mt-1.5">Manage platform operations, verify tutor credentials, and track ledger analytics.</p>
           </div>
-          <div className="flex items-center gap-3 shrink-0 self-start md:self-center">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
+            <Popover open={isNotificationsOpen} onOpenChange={handleNotificationsOpenChange}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="relative h-9 w-9 shrink-0"
+                  aria-label={unreadNotificationsCount > 0 ? `Notifications, ${unreadNotificationsCount} unread` : "Notifications"}
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotificationsCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                      {unreadNotificationsCount > 99 ? "99+" : unreadNotificationsCount}
+                    </span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-[calc(100vw-2rem)] max-w-sm p-0">
+                <div className="border-b px-4 py-3">
+                  <h2 className="font-semibold text-foreground">Notifications</h2>
+                  <p className="text-xs text-muted-foreground">New registrations, bookings, and service requests</p>
+                </div>
+                {notificationFetchError && (
+                  <p role="status" className="border-b px-4 py-2 text-xs text-destructive">
+                    Could not refresh notifications. We will retry automatically.
+                  </p>
+                )}
+                <div className="max-h-[60vh] overflow-y-auto">
+                  {notifications.length === 0 ? (
+                    <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+                      No notifications yet.
+                    </p>
+                  ) : (
+                    notifications.map((notification) => {
+                      const isUnread = seenNotificationKeys !== null && !seenNotificationKeys.includes(notification.key);
+                      return (
+                        <button
+                          key={notification.key}
+                          type="button"
+                          onClick={() => handleNotificationClick(notification)}
+                          className={`flex w-full gap-3 border-b px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-secondary/60 ${isUnread ? "bg-primary/5" : ""}`}
+                        >
+                          <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${isUnread ? "bg-primary" : "bg-transparent"}`} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-medium text-foreground">{notification.title}</span>
+                            <span className="mt-0.5 block text-xs text-muted-foreground">{notification.description}</span>
+                            <time
+                              className="mt-1 block text-[11px] text-muted-foreground"
+                              dateTime={notification.occurredAt}
+                            >
+                              {formatNotificationDate(notification.occurredAt)}
+                            </time>
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
             <Button 
               asChild
-              className="h-10 gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold transition-all duration-300 rounded-lg shadow-sm"
+              className="h-9 sm:h-10 text-xs sm:text-sm gap-1.5 sm:gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold transition-all duration-300 rounded-lg shadow-sm"
             >
               <Link to="/dashboard/hr">
                 <Landmark className="h-4 w-4" />
@@ -1162,7 +1626,7 @@ const AdminDashboard = () => {
               onClick={handleSendProfileEmails} 
               disabled={isSendingProfileEmails} 
               variant="default" 
-              className="h-10 gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition-all duration-300 rounded-lg shadow-sm"
+              className="h-9 sm:h-10 text-xs sm:text-sm gap-1.5 sm:gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition-all duration-300 rounded-lg shadow-sm"
             >
               <Mail className={`h-4 w-4 ${isSendingProfileEmails ? 'animate-bounce' : ''}`} />
               Send Board & Class Reminder Emails
@@ -1171,7 +1635,7 @@ const AdminDashboard = () => {
               onClick={handleSendReferralEmails} 
               disabled={isSendingReferralEmails} 
               variant="default" 
-              className="h-10 gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-all duration-300 rounded-lg shadow-sm"
+              className="h-9 sm:h-10 text-xs sm:text-sm gap-1.5 sm:gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-all duration-300 rounded-lg shadow-sm"
             >
               <Sparkles className={`h-4 w-4 ${isSendingReferralEmails ? 'animate-bounce' : ''}`} />
               Send Referral Program Emails
@@ -1180,7 +1644,7 @@ const AdminDashboard = () => {
               onClick={handleDownloadTutorsCSV} 
               disabled={loading || tutors.length === 0}
               variant="outline" 
-              className="h-10 gap-2 border-indigo-200/60 hover:bg-indigo-50 hover:text-indigo-700 dark:border-indigo-900/40 dark:hover:bg-indigo-950/20 transition-all duration-300 rounded-lg shadow-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+              className="h-9 sm:h-10 text-xs sm:text-sm gap-1.5 sm:gap-2 border-indigo-200/60 hover:bg-indigo-50 hover:text-indigo-700 dark:border-indigo-900/40 dark:hover:bg-indigo-950/20 transition-all duration-300 rounded-lg shadow-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? (
                 <Activity className="h-4 w-4 animate-spin text-indigo-500" />
@@ -1193,7 +1657,7 @@ const AdminDashboard = () => {
               onClick={fetchTutors} 
               disabled={loading} 
               variant="outline" 
-              className="h-10 gap-2 border-primary/20 hover:bg-primary/5 hover:text-primary transition-all duration-300 rounded-lg shadow-sm"
+              className="h-9 sm:h-10 text-xs sm:text-sm gap-1.5 sm:gap-2 border-primary/20 hover:bg-primary/5 hover:text-primary transition-all duration-300 rounded-lg shadow-sm"
             >
               <Activity className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               Refresh Platform Data
@@ -1211,7 +1675,7 @@ const AdminDashboard = () => {
           ].map((stat) => (
             <Card
               key={stat.label}
-              onClick={() => setActiveTab(stat.tab)}
+              onClick={() => navigateToTab(stat.tab)}
               className="border border-border/50 shadow-md hover:shadow-xl hover:-translate-y-1 active:scale-[0.98] transition-all duration-300 bg-card/60 backdrop-blur-md cursor-pointer hover:border-primary/40 hover:bg-card/90 group"
             >
               <CardContent className="flex items-center gap-5 p-6">
@@ -1233,6 +1697,7 @@ const AdminDashboard = () => {
           ))}
         </div>
 
+        <div id="admin-tabs-container" className="scroll-mt-6">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-8">
           <TabsList className="bg-secondary/40 p-1 rounded-xl shadow-sm border mb-4 h-auto justify-start w-full overflow-x-auto whitespace-nowrap">
             <TabsTrigger value="approvals" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm">
@@ -1254,6 +1719,10 @@ const AdminDashboard = () => {
             <TabsTrigger value="admin-availability" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm flex items-center gap-1.5">
               <Calendar className="h-4 w-4 text-blue-500" />
               Admin Availability & Meet Link
+            </TabsTrigger>
+            <TabsTrigger value="batches" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm flex items-center gap-1.5 font-bold text-purple-700 dark:text-purple-300">
+              <Users className="h-4 w-4 text-purple-600" />
+              Group Batches
             </TabsTrigger>
             <TabsTrigger value="tutors" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm">All Tutors</TabsTrigger>
             <TabsTrigger value="students" className="rounded-lg px-6 py-2.5 shrink-0 data-[state=active]:bg-card data-[state=active]:shadow-sm">Students</TabsTrigger>
@@ -1373,20 +1842,20 @@ const AdminDashboard = () => {
                     </Button>
                   </div>
                 ) : (
-                  <div className="rounded-xl border shadow-sm overflow-hidden bg-card mt-4">
-                    <Table>
+                  <div className="rounded-xl border shadow-sm overflow-x-auto bg-card mt-4">
+                    <Table className="min-w-[900px]">
                       <TableHeader className="bg-secondary/30 uppercase text-[10px] tracking-wider text-muted-foreground font-bold border-b border-border/40">
                         <TableRow>
-                          <TableHead className="font-bold h-12">Tutor Profile</TableHead>
-                          <TableHead className="font-bold h-12">Email</TableHead>
-                          <TableHead className="font-bold h-12">Category</TableHead>
-                          <TableHead className="font-bold h-12">City</TableHead>
-                          <TableHead className="font-bold h-12">Referral Source</TableHead>
-                          <TableHead className="font-bold h-12">Subjects</TableHead>
-                          <TableHead className="font-bold h-12">Experience</TableHead>
-                          <TableHead className="font-bold h-12">Resume / CV</TableHead>
-                          <TableHead className="font-bold h-12">Applied</TableHead>
-                          <TableHead className="font-bold h-12 text-right px-6">Actions</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Tutor Profile</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Email</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Category</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">City</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Referral Source</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Subjects</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Experience</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Resume / CV</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Applied</TableHead>
+                          <TableHead className="font-bold h-12 text-right px-6 whitespace-nowrap">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -1599,22 +2068,22 @@ const AdminDashboard = () => {
                     </Button>
                   </div>
                 ) : (
-                  <div className="rounded-xl border shadow-sm overflow-hidden bg-card mt-4">
-                    <Table>
+                  <div className="rounded-xl border shadow-sm overflow-x-auto bg-card mt-4">
+                    <Table className="min-w-[1000px]">
                       <TableHeader className="bg-secondary/30 uppercase text-[10px] tracking-wider text-muted-foreground font-bold border-b border-border/40">
                         <TableRow>
-                          <TableHead className="font-bold h-12">Tutor Profile</TableHead>
-                          <TableHead className="font-bold h-12">Category</TableHead>
-                          <TableHead className="font-bold h-12">City</TableHead>
-                          <TableHead className="font-bold h-12">Referral Source</TableHead>
-                          <TableHead className="font-bold h-12">Referrals (Completed/Invited)</TableHead>
-                          <TableHead className="font-bold h-12">Subjects/Boards/Classes</TableHead>
-                          <TableHead className="font-bold h-12">Status</TableHead>
-                          <TableHead className="font-bold h-12">Resume / CV</TableHead>
-                          <TableHead className="font-bold h-12 text-center">Verified</TableHead>
-                          <TableHead className="font-bold h-12 text-center">Featured</TableHead>
-                          <TableHead className="font-bold h-12">Joined</TableHead>
-                          <TableHead className="font-bold h-12 text-right px-6">Actions</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Tutor Profile</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Category</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">City</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Referral Source</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Referrals (Completed/Invited)</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Subjects/Boards/Classes</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Status</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Resume / CV</TableHead>
+                          <TableHead className="font-bold h-12 text-center whitespace-nowrap">Verified</TableHead>
+                          <TableHead className="font-bold h-12 text-center whitespace-nowrap">Featured</TableHead>
+                          <TableHead className="font-bold h-12 whitespace-nowrap">Joined</TableHead>
+                          <TableHead className="font-bold h-12 text-right px-6 whitespace-nowrap">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -1779,6 +2248,154 @@ const AdminDashboard = () => {
           </TabsContent>
 
           <TabsContent value="students">
+            <div className="mb-6 space-y-4">
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  type="button"
+                  variant={activeAdminStudentAction === "register" ? "default" : "outline"}
+                  aria-expanded={activeAdminStudentAction === "register"}
+                  onClick={() => setActiveAdminStudentAction((active) => active === "register" ? null : "register")}
+                >
+                  <PlusCircle className="mr-2 h-4 w-4" />
+                  Register Student
+                </Button>
+                <Button
+                  type="button"
+                  variant={activeAdminStudentAction === "book" ? "default" : "outline"}
+                  aria-expanded={activeAdminStudentAction === "book"}
+                  onClick={() => setActiveAdminStudentAction((active) => active === "book" ? null : "book")}
+                >
+                  <BookOpen className="mr-2 h-4 w-4" />
+                  Book Student with Tutor
+                </Button>
+              </div>
+              {activeAdminStudentAction === "register" && <Card className="max-w-3xl shadow-md border-border/50">
+                <CardHeader className="bg-indigo-50/60 dark:bg-indigo-950/20 border-b pb-4">
+                  <CardTitle className="text-xl flex items-center gap-2"><PlusCircle className="h-5 w-5 text-indigo-500" /> Register Student</CardTitle>
+                  <CardDescription>Create a student account from the admin dashboard.</CardDescription>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <form onSubmit={handleAdminStudentRegistration} className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-student-name">Student / parent name</Label>
+                      <Input id="admin-student-name" value={adminStudentName} onChange={(event) => setAdminStudentName(event.target.value)} required />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-student-email">Email</Label>
+                      <Input id="admin-student-email" type="email" value={adminStudentEmail} onChange={(event) => setAdminStudentEmail(event.target.value)} required />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-student-phone">Phone (optional)</Label>
+                      <Input id="admin-student-phone" type="tel" value={adminStudentPhone} onChange={(event) => setAdminStudentPhone(event.target.value)} />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-student-password">Initial password</Label>
+                      <Input id="admin-student-password" type="password" minLength={8} value={adminStudentPassword} onChange={(event) => setAdminStudentPassword(event.target.value)} required />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Class / grade</Label>
+                      <Select value={adminStudentClass} onValueChange={setAdminStudentClass}>
+                        <SelectTrigger><SelectValue placeholder="Select class" /></SelectTrigger>
+                        <SelectContent>
+                          {STUDENT_CLASS_OPTIONS.map((studentClass) => <SelectItem key={studentClass} value={studentClass}>{studentClass}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>School board</Label>
+                      <Select
+                        value={adminStudentBoard}
+                        onValueChange={(value) => {
+                          setAdminStudentBoard(value);
+                          if (value !== "Other") setAdminStudentOtherBoard("");
+                        }}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Select board" /></SelectTrigger>
+                        <SelectContent>
+                          {STUDENT_BOARD_OPTIONS.map((board) => <SelectItem key={board} value={board}>{board}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {adminStudentBoard === "Other" && (
+                      <div className="space-y-2">
+                        <Label htmlFor="admin-student-other-board">Specify school board</Label>
+                        <Input
+                          id="admin-student-other-board"
+                          value={adminStudentOtherBoard}
+                          onChange={(event) => setAdminStudentOtherBoard(event.target.value)}
+                          maxLength={100}
+                          required
+                        />
+                      </div>
+                    )}
+                    <div className="space-y-2 sm:col-span-2">
+                      <Label htmlFor="admin-student-subject">Interested subject (optional)</Label>
+                      <Input id="admin-student-subject" value={adminStudentSubject} onChange={(event) => setAdminStudentSubject(event.target.value)} />
+                    </div>
+                    <Button type="submit" className="sm:col-span-2" disabled={isRegisteringAdminStudent}>
+                      {isRegisteringAdminStudent ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PlusCircle className="mr-2 h-4 w-4" />}
+                      {isRegisteringAdminStudent ? "Registering..." : "Register Student"}
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>}
+
+              {activeAdminStudentAction === "book" && <Card className="max-w-3xl shadow-md border-border/50">
+                <CardHeader className="bg-violet-50/60 dark:bg-violet-950/20 border-b pb-4">
+                  <CardTitle className="text-xl flex items-center gap-2"><BookOpen className="h-5 w-5 text-violet-500" /> Book Student with Tutor</CardTitle>
+                  <CardDescription>Choose an existing student or register one above, then assign an approved tutor.</CardDescription>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <form onSubmit={handleAdminStudentBooking} className="grid gap-4">
+                    <div className="space-y-2">
+                      <Label>Student</Label>
+                      <Select value={adminBookingStudentId} onValueChange={setAdminBookingStudentId}>
+                        <SelectTrigger><SelectValue placeholder="Select an existing student" /></SelectTrigger>
+                        <SelectContent>
+                          {students.map((student) => {
+                            const id = student._id || student.id;
+                            return id ? <SelectItem key={id} value={String(id)}>{student.full_name || student.email} ({student.email})</SelectItem> : null;
+                          })}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Tutor</Label>
+                      <Select value={adminBookingTutorId} onValueChange={setAdminBookingTutorId}>
+                        <SelectTrigger><SelectValue placeholder="Select an approved tutor" /></SelectTrigger>
+                        <SelectContent>
+                          {tutors.filter((tutor) => tutor.status === "approved").map((tutor) => (
+                            <SelectItem key={tutor.id || tutor._id} value={String(tutor.id || tutor._id)}>
+                              {tutor.name || tutor.userId?.full_name} — {(tutor.subjects || []).join(", ") || "No subjects listed"}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="admin-booking-subject">Subject</Label>
+                        <Input id="admin-booking-subject" value={adminBookingSubject} onChange={(event) => setAdminBookingSubject(event.target.value)} required />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="admin-booking-date">Date and time</Label>
+                        <Input id="admin-booking-date" type="datetime-local" min={format(new Date(), "yyyy-MM-dd'T'HH:mm")} value={adminBookingDate} onChange={(event) => setAdminBookingDate(event.target.value)} required />
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="admin-booking-topic">Topic / notes (optional)</Label>
+                      <Textarea id="admin-booking-topic" value={adminBookingTopic} onChange={(event) => setAdminBookingTopic(event.target.value)} rows={3} />
+                    </div>
+                    <Button type="submit" disabled={isCreatingAdminBooking || students.length === 0 || !tutors.some((tutor) => tutor.status === "approved")}>
+                      {isCreatingAdminBooking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <BookOpen className="mr-2 h-4 w-4" />}
+                      {isCreatingAdminBooking ? "Booking..." : "Book Student"}
+                    </Button>
+                    {students.length === 0 && <p className="text-sm text-muted-foreground">Register a student to enable booking.</p>}
+                  </form>
+                </CardContent>
+              </Card>}
+            </div>
+
             <Card className="shadow-md border-border/50">
               <CardHeader className="bg-secondary/20 border-b pb-4">
                 <CardTitle className="text-xl flex items-center gap-2"><Users className="h-5 w-5 text-indigo-500" /> Registered Students</CardTitle>
@@ -1820,10 +2437,12 @@ const AdminDashboard = () => {
                       const name = (student.full_name || "").toLowerCase();
                       const email = (student.email || "").toLowerCase();
                       const phone = (student.phone || "").toLowerCase();
+                      const board = (student.student_board || student.studentBoard || "").toLowerCase();
+                      const state = (student.student_state || student.studentState || "").toLowerCase();
                       const refCode = (student.usedReferralCode || student.referralInfo?.usedReferralCode || student.marketingRefCode || "").toLowerCase();
                       const referrerName = (student.referrerName || student.referralInfo?.referrer?.name || "").toLowerCase();
                       const referrerCode = (student.referrerCode || student.referralInfo?.referrer?.referralCode || "").toLowerCase();
-                      return name.includes(query) || email.includes(query) || phone.includes(query) || refCode.includes(query) || referrerName.includes(query) || referrerCode.includes(query);
+                      return name.includes(query) || email.includes(query) || phone.includes(query) || board.includes(query) || state.includes(query) || refCode.includes(query) || referrerName.includes(query) || referrerCode.includes(query);
                     });
 
                   if (loading) {
@@ -1858,14 +2477,15 @@ const AdminDashboard = () => {
 
                   return (
                     <div className="rounded-xl border shadow-sm overflow-x-auto mt-4">
-                      <Table>
+                      <Table className="min-w-[850px]">
                         <TableHeader className="bg-secondary/50 uppercase text-xs">
                           <TableRow>
                             <TableHead className="font-medium h-12">Student ID</TableHead>
                             <TableHead className="font-medium h-12">Full Name</TableHead>
                             <TableHead className="font-medium h-12">Email</TableHead>
                             <TableHead className="font-medium h-12">Contact</TableHead>
-                            <TableHead className="font-medium h-12">Class / Grade</TableHead>
+                            <TableHead className="font-medium h-12">Board</TableHead>
+                            <TableHead className="font-medium h-12">Interested Subject</TableHead>
                             <TableHead className="font-medium h-12">Source</TableHead>
                             <TableHead className="font-medium h-12">Referral Code & Referrer</TableHead>
                             <TableHead className="font-medium h-12 text-right">Joined</TableHead>
@@ -1875,9 +2495,9 @@ const AdminDashboard = () => {
                         <TableBody>
                           {filteredStudents.map((student) => (
                             <TableRow key={student._id || student.id} className="hover:bg-secondary/10 transition-colors">
-                              <TableCell className="font-mono text-xs text-muted-foreground">{String(student._id || student.id).slice(-8)}</TableCell>
+                              <TableCell className="font-mono text-xs text-muted-foreground whitespace-nowrap">{String(student._id || student.id).slice(-8)}</TableCell>
                               <TableCell 
-                                className="font-semibold text-foreground cursor-pointer hover:underline hover:text-primary transition-all" 
+                                className="font-semibold text-foreground cursor-pointer hover:underline hover:text-primary transition-all whitespace-nowrap" 
                                 onClick={() => handleViewStudentDetail(student)} 
                                 title="Click to view student details"
                               >
@@ -1885,18 +2505,18 @@ const AdminDashboard = () => {
                               </TableCell>
                               <TableCell>{student.email || "–"}</TableCell>
                               <TableCell>{student.phone || "–"}</TableCell>
-                              <TableCell>
-                                <div className="space-y-1">
-                                  <Badge variant="outline" className="font-normal bg-secondary/20 block w-fit">{student.student_class || student.studentClass || "–"}</Badge>
-                                  {(student.interested_subject || student.interestedSubject || student.subject) && (
-                                    <span className="text-[11px] text-muted-foreground block truncate max-w-[140px]" title={student.interested_subject || student.interestedSubject || student.subject}>
-                                      📚 {student.interested_subject || student.interestedSubject || student.subject}
-                                    </span>
-                                  )}
-                                </div>
+                              <TableCell className="text-muted-foreground text-xs">
+                                {(() => {
+                                  const board = student.student_board || student.studentBoard;
+                                  const state = student.student_state || student.studentState;
+                                  return board === "State" && state ? `${board} (${state})` : board || "–";
+                                })()}
                               </TableCell>
-                              <TableCell className="text-muted-foreground text-xs">{student.heard_about_us || student.heardAboutUs || "–"}</TableCell>
-                              <TableCell>
+                              <TableCell className="text-muted-foreground text-xs">
+                                {student.interested_subject || student.interestedSubject || student.subject || "–"}
+                              </TableCell>
+                              <TableCell className="text-muted-foreground text-xs whitespace-nowrap">{student.heard_about_us || student.heardAboutUs || "–"}</TableCell>
+                              <TableCell className="whitespace-nowrap">
                                 {(() => {
                                   const usedCode = student.usedReferralCode || student.referralInfo?.usedReferralCode || student.marketingRefCode;
                                   const referrer = student.referralInfo?.referrer;
@@ -1921,8 +2541,8 @@ const AdminDashboard = () => {
                                   return <span className="text-muted-foreground text-xs">Direct</span>;
                                 })()}
                               </TableCell>
-                              <TableCell className="text-right">{new Date(student.createdAt).toLocaleDateString()}</TableCell>
-                              <TableCell className="text-right">
+                              <TableCell className="text-right whitespace-nowrap">{new Date(student.createdAt).toLocaleDateString()}</TableCell>
+                              <TableCell className="text-right whitespace-nowrap">
                                 <Button 
                                   size="sm" 
                                   variant="ghost" 
@@ -2129,6 +2749,10 @@ const AdminDashboard = () => {
                 setAdminCompletionComment(demo.adminComment || "");
               }}
             />
+          </TabsContent>
+
+          <TabsContent value="batches">
+            <AdminBatchManager />
           </TabsContent>
 
           <TabsContent value="bookings">
@@ -3312,6 +3936,7 @@ const AdminDashboard = () => {
             <CustomServiceRequestsViewer />
           </TabsContent>
         </Tabs>
+        </div>
       </div>
 
       {/* Referrer Details & Referred Students Modal */}
@@ -4478,26 +5103,26 @@ const AdminDashboard = () => {
           if (!open) setIsEditingStudentProfile(false);
         }}
       >
-        <DialogContent className={`${isEditingStudentProfile ? "sm:max-w-lg" : "sm:max-w-md"} max-h-[90vh] overflow-y-auto transition-all`}>
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2">
-                <GraduationCap className="h-6 w-6 text-indigo-500" /> 
-                {isEditingStudentProfile ? "Edit Student Details" : "Student Profile"}
-              </span>
+        <DialogContent className={`${isEditingStudentProfile ? "sm:max-w-lg" : "sm:max-w-md"} w-[calc(100vw-2rem)] sm:w-full max-h-[90vh] overflow-y-auto transition-all p-4 sm:p-6`}>
+          <DialogHeader className="pr-10 sm:pr-12">
+            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+              <DialogTitle className="text-xl sm:text-2xl font-bold flex items-center gap-2">
+                <GraduationCap className="h-5 w-5 sm:h-6 sm:w-6 text-indigo-500 shrink-0" /> 
+                <span>{isEditingStudentProfile ? "Edit Student Details" : "Student Profile"}</span>
+              </DialogTitle>
               {!isEditingStudentProfile && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => setIsEditingStudentProfile(true)}
-                  className="rounded-lg h-8 text-xs font-bold border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 gap-1.5 shadow-sm"
+                  className="rounded-lg h-8 text-xs font-bold border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 gap-1.5 shadow-sm shrink-0"
                 >
                   <Pencil className="h-3 w-3" /> Edit Details
                 </Button>
               )}
-            </DialogTitle>
-            <DialogDescription>
+            </div>
+            <DialogDescription className="text-xs sm:text-sm">
               {isEditingStudentProfile 
                 ? "Update student registration credentials, contact details, and grade level."
                 : "View detailed registration information for this student account."
@@ -4581,6 +5206,53 @@ const AdminDashboard = () => {
                       </SelectContent>
                     </Select>
                   </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs font-bold text-foreground">Board</Label>
+                    <Select
+                      value={editStudentBoard}
+                      onValueChange={(value) => {
+                        setEditStudentBoard(value);
+                        if (value !== "State") setEditStudentState("");
+                        if (value !== "Other") setEditStudentOtherBoard("");
+                      }}
+                    >
+                      <SelectTrigger className="h-9 text-xs sm:text-sm bg-background font-semibold">
+                        <SelectValue placeholder="Select board" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {STUDENT_BOARD_OPTIONS.map((board) => (
+                          <SelectItem key={board} value={board}>{board}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {editStudentBoard === "Other" && (
+                    <div className="space-y-1 animate-in fade-in duration-150">
+                      <Label className="text-xs font-bold text-foreground">Specify school board *</Label>
+                      <Input
+                        value={editStudentOtherBoard}
+                        onChange={(e) => setEditStudentOtherBoard(e.target.value)}
+                        maxLength={100}
+                        placeholder="Enter the student's school board"
+                        className="h-9 text-xs sm:text-sm bg-background font-semibold"
+                      />
+                    </div>
+                  )}
+
+                  {editStudentBoard === "State" && (
+                    <div className="space-y-1 animate-in fade-in duration-150">
+                      <Label className="text-xs font-bold text-foreground">Which State? *</Label>
+                      <Input
+                        value={editStudentState}
+                        onChange={(e) => setEditStudentState(e.target.value)}
+                        maxLength={100}
+                        placeholder="Enter the student's state"
+                        className="h-9 text-xs sm:text-sm bg-background font-semibold"
+                      />
+                    </div>
+                  )}
 
                   <div className="space-y-1">
                     <Label className="text-xs font-bold text-foreground">Interested Subject</Label>
@@ -4685,7 +5357,7 @@ const AdminDashboard = () => {
                 </div>
 
                 {/* General details grid */}
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div className="space-y-1">
                     <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider block">Email Address</span>
                     <span className="text-sm font-semibold text-foreground break-all">{selectedStudentForDetail.email || "–"}</span>
@@ -4701,6 +5373,17 @@ const AdminDashboard = () => {
                     </span>
                   </div>
                   <div className="space-y-1">
+                    <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider block">Board</span>
+                    <span className="text-sm font-semibold text-foreground">
+                      {(() => {
+                        const board = selectedStudentForDetail.student_board || selectedStudentForDetail.studentBoard;
+                        const state = selectedStudentForDetail.student_state || selectedStudentForDetail.studentState;
+                        if (!board) return "–";
+                        return board === "State" && state ? `${board} (${state})` : board;
+                      })()}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
                     <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider block">Interested Subject(s)</span>
                     <span className="text-sm font-semibold text-foreground">
                       {selectedStudentForDetail.interested_subject || selectedStudentForDetail.interestedSubject || selectedStudentForDetail.subject ? (
@@ -4712,7 +5395,7 @@ const AdminDashboard = () => {
                       )}
                     </span>
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1 sm:col-span-2">
                     <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider block">Time Zone</span>
                     <span className="text-sm font-semibold text-foreground">
                       {selectedStudentForDetail.timezone ? `${getTimeZoneAbbreviation(selectedStudentForDetail.timezone)} (${selectedStudentForDetail.timezone})` : 'IST (Asia/Kolkata)'}
@@ -4775,12 +5458,12 @@ const AdminDashboard = () => {
                       {hasReferral ? (
                         <div className="space-y-2 pt-0.5">
                           {/* Referral code applied */}
-                          <div className="flex items-center justify-between bg-card/90 dark:bg-card/70 p-2.5 rounded-lg border border-purple-200/60 dark:border-purple-900/40">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-card/90 dark:bg-card/70 p-2.5 rounded-lg border border-purple-200/60 dark:border-purple-900/40 gap-2">
                             <div className="space-y-0.5">
                               <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider block">Referral Code Used</span>
                               <span className="text-xs text-muted-foreground">Code submitted at signup</span>
                             </div>
-                            <span className="font-mono font-bold text-sm tracking-wider text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/60 px-3 py-1 rounded-md border border-purple-200 dark:border-purple-800 shadow-sm select-all">
+                            <span className="font-mono font-bold text-sm tracking-wider text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/60 px-3 py-1 rounded-md border border-purple-200 dark:border-purple-800 shadow-sm select-all self-start sm:self-auto">
                               {usedCode || (referrer?.referralCode) || "APPLIED"}
                             </span>
                           </div>
@@ -4790,7 +5473,7 @@ const AdminDashboard = () => {
                             <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider block">
                               Referred By (Owner of Code)
                             </span>
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <span className="text-sm font-bold text-foreground flex items-center gap-1.5">
                                 {referrerName || "Referred User"}
                               </span>
@@ -4810,18 +5493,18 @@ const AdminDashboard = () => {
                             {(referrerEmail || referrerPhone || referrer?.referralCode) && (
                               <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-border/40">
                                 {referrerEmail && (
-                                  <span className="flex items-center gap-1">
-                                    <Mail className="h-3 w-3 text-muted-foreground" /> {referrerEmail}
+                                  <span className="flex items-center gap-1 break-all">
+                                    <Mail className="h-3 w-3 text-muted-foreground shrink-0" /> {referrerEmail}
                                   </span>
                                 )}
                                 {referrerPhone && (
                                   <span className="flex items-center gap-1">
-                                    <Phone className="h-3 w-3 text-muted-foreground" /> {referrerPhone}
+                                    <Phone className="h-3 w-3 text-muted-foreground shrink-0" /> {referrerPhone}
                                   </span>
                                 )}
                                 {referrer?.referralCode && (
                                   <span className="flex items-center gap-1 font-mono text-[11px]">
-                                    <Tag className="h-3 w-3 text-muted-foreground" /> {referrer.referralCode}
+                                    <Tag className="h-3 w-3 text-muted-foreground shrink-0" /> {referrer.referralCode}
                                   </span>
                                 )}
                               </div>
@@ -4837,8 +5520,56 @@ const AdminDashboard = () => {
                   );
                 })()}
 
+                <section className="space-y-3 rounded-xl border border-border/60 bg-secondary/10 p-4">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare className="h-4 w-4 text-indigo-500" />
+                    <h4 className="text-sm font-bold text-foreground">Admin Notes &amp; Remarks</h4>
+                  </div>
+                  <div className="space-y-2">
+                    <Textarea
+                      value={studentAdminNote}
+                      onChange={(e) => setStudentAdminNote(e.target.value)}
+                      placeholder="Add a note about this student..."
+                      maxLength={5000}
+                      rows={3}
+                      disabled={isSavingStudentAdminNote}
+                    />
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleAddStudentAdminNote}
+                        disabled={!studentAdminNote.trim() || isSavingStudentAdminNote}
+                        className="gap-1.5"
+                      >
+                        {isSavingStudentAdminNote ? (
+                          <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving...</>
+                        ) : (
+                          <><PlusCircle className="h-3.5 w-3.5" /> Add Note</>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="max-h-56 space-y-2 overflow-y-auto">
+                    {(selectedStudentForDetail.adminNotes || []).length > 0 ? (
+                      [...selectedStudentForDetail.adminNotes]
+                        .sort((a: StudentAdminNote, b: StudentAdminNote) => new Date(b.createdAt || "").getTime() - new Date(a.createdAt || "").getTime())
+                        .map((note: StudentAdminNote) => (
+                          <div key={note._id || `${note.createdAt}-${note.text}`} className="rounded-lg border bg-background p-3">
+                            <p className="whitespace-pre-wrap break-words text-sm text-foreground">{note.text}</p>
+                            <time className="mt-2 block text-[11px] text-muted-foreground">
+                              {note.createdAt ? new Date(note.createdAt).toLocaleString() : "Date unavailable"}
+                            </time>
+                          </div>
+                        ))
+                    ) : (
+                      <p className="text-xs text-muted-foreground">No notes have been added for this student.</p>
+                    )}
+                  </div>
+                </section>
+
                 {/* Dates / Metadata */}
-                <div className="grid grid-cols-2 gap-4 pt-4 border-t text-xs text-muted-foreground">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 pt-4 border-t text-xs text-muted-foreground">
                   <div>
                     <span>Joined Date:</span>
                     <span className="block font-medium text-foreground mt-0.5">
@@ -4847,7 +5578,7 @@ const AdminDashboard = () => {
                   </div>
                   <div>
                     <span>User ID:</span>
-                    <span className="block font-mono text-[10px] text-foreground mt-0.5 select-all">
+                    <span className="block font-mono text-[10px] text-foreground mt-0.5 select-all break-all">
                       {selectedStudentForDetail._id || selectedStudentForDetail.id || "–"}
                     </span>
                   </div>

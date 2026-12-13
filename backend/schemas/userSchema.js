@@ -9,6 +9,11 @@ const walletTransactionSchema = new mongoose.Schema({
   referredStudentId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
 }, { _id: true });
 
+const adminNoteSchema = new mongoose.Schema({
+  text: { type: String, required: true, trim: true, maxlength: 5000 },
+  createdAt: { type: Date, default: Date.now }
+}, { _id: true });
+
 const userSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true },
   password: { type: String, required: false }, // Optional for OAuth users
@@ -17,12 +22,14 @@ const userSchema = new mongoose.Schema({
   avatar: { type: String },
   phone: { type: String },
   student_class: { type: String },
+  student_board: { type: String },
+  student_state: { type: String },
   student_or_parent: { type: String, enum: ['Student', 'Parent'], default: 'Student' },
   student_name: { type: String },
   interested_subject: { type: String, trim: true },
   subject_interests: [{ type: String }],
   heard_about_us: { type: String },
-  role: { type: String, enum: ['admin', 'hr', 'student', 'tutor'], default: 'student' },
+  role: { type: String, enum: ['admin', 'hr', 'coordinator', 'student', 'tutor'], default: 'student' },
   timezone: { type: String, default: 'Asia/Kolkata' },
   resetOtp: { type: String },
   resetOtpExpiry: { type: Date },
@@ -31,7 +38,8 @@ const userSchema = new mongoose.Schema({
   referralCode: { type: String, unique: true, sparse: true },
   marketingRefCode: { type: String, trim: true },
   walletBalance: { type: Number, default: 0 },
-  walletHistory: [walletTransactionSchema]
+  walletHistory: [walletTransactionSchema],
+  adminNotes: [adminNoteSchema]
 }, { timestamps: true });
 
 userSchema.pre('save', function() {
