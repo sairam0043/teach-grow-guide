@@ -1,5 +1,8 @@
 // Script to create or update an admin user programmatically
-// Usage: node backend/scripts/createAdmin.js
+// Usage: node backend/scripts/createAdmin.js <email> <password>
+// Never write an email or password into this file. Pass them via
+// ADMIN_EMAIL / ADMIN_PASSWORD in backend/.env, or as arguments (above).
+// This repository is public: anything committed is readable by anyone, forever.
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 const mongoose = require('mongoose');
 const User = require('../schemas/userSchema');
