@@ -801,6 +801,27 @@ GOOGLE_REDIRECT_URI=https://tutor.cuvasol.com/google-callback
 
 # Google Gemini AI Assistant
 GEMINI_API_KEY=AIzaSyYourGoogleGeminiApiKeyHere
+
+# Tutor Payouts
+# AES-256 key encrypting tutor bank account numbers at rest. Required before a
+# tutor can submit payout details -- the endpoint refuses rather than storing an
+# account number in the clear. Generate with:
+#   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+PAYOUT_ENCRYPTION_KEY=your_64_character_hex_key
+
+# Platform share of collected amounts, as a fraction. 0.10 = the current 90/10
+# split in the tutor's favour. Each payout record stores the rate actually
+# applied, so changing this never rewrites history.
+PLATFORM_COMMISSION_RATE=0.10
+
+# Payouts below this are held rather than transferred, so a tiny amount does not
+# cost more in bank fees than it is worth. 0 disables the rule.
+MINIMUM_PAYOUT_AMOUNT=0
+
+# Whether a single class still marked 'enrolled' counts as delivered once its
+# scheduled time has passed. Defaults to false: a passed timeslot is not
+# evidence the class happened, and paying on that basis over-pays.
+COUNT_PAST_ENROLLED_AS_DELIVERED=false
 ```
 
 ### Frontend Configuration (`.env`)
