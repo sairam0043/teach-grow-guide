@@ -25,7 +25,8 @@ import {
   Layers,
   ArrowRight,
   Power,
-  PowerOff
+  PowerOff,
+  XCircle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +39,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/sonner";
 import API_URL from "@/config/api";
+import { useAuth } from "@/contexts/AuthContext";
 
 const STANDARDS = ["Class 8", "Class 9", "Class 10", "Class 11", "Class 12"];
 const BOARDS = ["CBSE", "ICSE / ISC", "State Board", "IGCSE / Cambridge", "IB", "Other"];
@@ -88,6 +90,8 @@ interface BatchFormData {
 
 interface Batch {
   _id: string;
+  approvalStatus?: "pending" | "approved" | "rejected";
+  approvalReason?: string;
   title: string;
   standard: string;
   board: string;
@@ -246,11 +250,14 @@ export const AdminBatchManager: React.FC = () => {
   const [attendanceRecords, setAttendanceRecords] = useState<Record<string, "Present" | "Absent" | "Late" | "Excused">>({});
   const [attendanceSubmitting, setAttendanceSubmitting] = useState<boolean>(false);
   const [attendanceHistory, setAttendanceHistory] = useState<any[]>([]);
+  const { session } = useAuth();
+  const authToken = (session as { token?: string } | null)?.token;
+  const authConfig = authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : {};
 
   const fetchBatches = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API_URL}/batches?status=all&includeDisabled=true`);
+      const res = await axios.get(`${API_URL}/batches?status=all&includeDisabled=true`, authConfig);
       setBatches(Array.isArray(res.data) ? res.data : []);
     } catch (err: any) {
       console.error("Failed to fetch batches:", err);
@@ -406,10 +413,10 @@ export const AdminBatchManager: React.FC = () => {
     setFormSubmitting(true);
     try {
       if (editingBatchId) {
-        await axios.put(`${API_URL}/batches/${editingBatchId}`, payload);
+        await axios.put(`${API_URL}/batches/${editingBatchId}`, payload, authConfig);
         toast.success("Batch updated successfully!");
       } else {
-        await axios.post(`${API_URL}/batches`, payload);
+        await axios.post(`${API_URL}/batches`, payload, authConfig);
         toast.success("New group batch created successfully!");
       }
       setIsFormOpen(false);
@@ -425,7 +432,7 @@ export const AdminBatchManager: React.FC = () => {
   const handleDeleteBatch = async (batchId: string, title: string) => {
     if (!window.confirm(`Are you sure you want to delete or cancel "${title}"?`)) return;
     try {
-      await axios.delete(`${API_URL}/batches/${batchId}`);
+      await axios.delete(`${API_URL}/batches/${batchId}`, authConfig);
       toast.success("Batch removed / cancelled successfully.");
       fetchBatches();
     } catch (err: any) {
@@ -437,7 +444,7 @@ export const AdminBatchManager: React.FC = () => {
     const isEnabled = batch.isEnabled === false;
     setTogglingBatchId(batch._id);
     try {
-      await axios.put(`${API_URL}/batches/${batch._id}`, { isEnabled });
+      await axios.put(`${API_URL}/batches/${batch._id}`, { isEnabled }, authConfig);
       setBatches(current =>
         current.map(item => item._id === batch._id ? { ...item, isEnabled } : item)
       );
@@ -450,6 +457,19 @@ export const AdminBatchManager: React.FC = () => {
       toast.error(message || "Failed to update batch availability");
     } finally {
       setTogglingBatchId(null);
+    }
+  };
+
+  const handleBatchApproval = async (batchId: string, approvalStatus: "approved" | "rejected") => {
+    try {
+      await axios.put(`${API_URL}/batches/${batchId}/approval`, { approvalStatus }, authConfig);
+      toast.success(`Group class ${approvalStatus}.`);
+      fetchBatches();
+    } catch (err: unknown) {
+      const message = axios.isAxiosError<{ message?: string }>(err)
+        ? err.response?.data?.message
+        : undefined;
+      toast.error(message || `Failed to ${approvalStatus === "approved" ? "approve" : "reject"} group class`);
     }
   };
 
@@ -854,6 +874,13 @@ export const AdminBatchManager: React.FC = () => {
                           <div className="text-[10px] text-muted-foreground uppercase font-bold">/ month</div>
                         </TableCell>
                         <TableCell>
+                          {batch.approvalStatus === "pending" ? (
+                            <Badge className="mb-1 bg-amber-500 text-white">Awaiting approval</Badge>
+                          ) : batch.approvalStatus === "rejected" ? (
+                            <Badge variant="destructive" className="mb-1">Rejected</Badge>
+                          ) : (
+                            <Badge className="mb-1 bg-emerald-600 text-white">Approved</Badge>
+                          )}
                           <Badge
                             className={`capitalize text-xs font-bold ${
                               batch.status === "active"
@@ -870,6 +897,25 @@ export const AdminBatchManager: React.FC = () => {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1.5">
+                            {batch.approvalStatus === "pending" && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleBatchApproval(batch._id, "approved")}
+                                  className="h-8 px-2 text-xs gap-1 bg-emerald-600 hover:bg-emerald-700"
+                                >
+                                  <CheckCircle className="h-3.5 w-3.5" /> Approve
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleBatchApproval(batch._id, "rejected")}
+                                  className="h-8 px-2 text-xs gap-1 text-destructive"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" /> Reject
+                                </Button>
+                              </>
+                            )}
                             <Button
                               size="sm"
                               variant="outline"

@@ -591,9 +591,19 @@ const StudentDashboard = () => {
             <h1 className="text-4xl font-extrabold text-foreground tracking-tight">Welcome, {profileName}!</h1>
             <p className="text-lg text-muted-foreground mt-1">Manage your learning journey, classes, and payments.</p>
           </div>
-          <Button asChild size="lg" className="shadow-md rounded-full px-8">
-            <Link to="/tutors"><Search className="mr-2 h-4 w-4" /> Find a New Tutor</Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-3 md:ml-auto md:justify-end">
+            <Button
+              variant="outline"
+              onClick={() => navigateToTab("profile")}
+              className="border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+            >
+              <Settings className="mr-2 h-4 w-4" />
+              Profile Settings
+            </Button>
+            <Button asChild size="lg" className="shadow-md rounded-full px-8">
+              <Link to="/tutors"><Search className="mr-2 h-4 w-4" /> Find a New Tutor</Link>
+            </Button>
+          </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5 mb-10">

@@ -1110,16 +1110,26 @@ const TutorDashboard = () => {
             </div>
             <p className="text-lg text-muted-foreground mt-1">Manage your teaching schedule, students, and profile.</p>
           </div>
-          {tutorProfile?.status === "approved" && (
+          <div className="flex flex-wrap items-center gap-3 md:ml-auto md:justify-end">
             <Button
               variant="outline"
-              className="flex items-center gap-2 border-primary/20 hover:bg-primary/5 hover:text-primary transition-all duration-300 rounded-lg shadow-sm w-fit"
-              onClick={() => navigate("/tutor/welcome")}
+              onClick={() => navigateToTab("profile")}
+              className="border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
             >
-              <Sparkles className="h-4 w-4 text-amber-500" />
-              Getting Started Guide
+              <Settings className="mr-2 h-4 w-4" />
+              Profile Settings
             </Button>
-          )}
+            {tutorProfile?.status === "approved" && (
+              <Button
+                variant="outline"
+                className="flex items-center gap-2 border-primary/20 hover:bg-primary/5 hover:text-primary transition-all duration-300 rounded-lg shadow-sm w-fit"
+                onClick={() => navigate("/tutor/welcome")}
+              >
+                <Sparkles className="h-4 w-4 text-amber-500" />
+                Getting Started Guide
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Verification Banner for Unverified Tutors */}
