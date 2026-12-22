@@ -1026,7 +1026,16 @@ router.get('/tutor/:tutorId/bookings', async (req, res) => {
 
     const formatted = bookings.map(b => {
       const obj = b.toObject();
-      if (tutor && tutor.googleMeetLink && tutor.googleMeetLink.trim() && obj.subject !== 'Verification Demo Class') {
+      const isDemoBooking = obj.planType?.toLowerCase().includes('demo')
+        || obj.subject === 'Verification Demo Class';
+      if (isDemoBooking && obj.status === 'pending') {
+        obj.meetingLink = undefined;
+        obj.tutorGoogleMeetLink = undefined;
+        if (obj.sessions && Array.isArray(obj.sessions)) {
+          obj.sessions = obj.sessions.map(s => ({ ...s, meetingLink: undefined }));
+        }
+      }
+      if (obj.status === 'confirmed' && tutor && tutor.googleMeetLink && tutor.googleMeetLink.trim() && obj.subject !== 'Verification Demo Class') {
         let directLink = tutor.googleMeetLink.trim();
         if (!/^https?:\/\//i.test(directLink)) {
           directLink = `https://${directLink}`;
@@ -1160,10 +1169,21 @@ router.get('/student/:studentId/bookings', async (req, res) => {
     const bookings = await Booking.find({ studentId }).populate('tutorId', 'address googleMapsUrl googleMeetLink mode city timezone').sort({ createdAt: -1 });
     const formatted = bookings.map(b => {
       const obj = b.toObject();
+      const isDemoBooking = obj.planType?.toLowerCase().includes('demo')
+        || obj.subject === 'Verification Demo Class';
+      if (isDemoBooking && obj.status === 'pending') {
+        obj.meetingLink = undefined;
+        obj.tutorGoogleMeetLink = undefined;
+        if (obj.sessions && Array.isArray(obj.sessions)) {
+          obj.sessions = obj.sessions.map(s => ({ ...s, meetingLink: undefined }));
+        }
+      }
       if (b.tutorId) {
         obj.tutorAddress = b.tutorId.address;
         obj.tutorGoogleMapsUrl = b.tutorId.googleMapsUrl;
-        obj.tutorGoogleMeetLink = b.tutorId.googleMeetLink;
+        if (!(isDemoBooking && obj.status === 'pending')) {
+          obj.tutorGoogleMeetLink = b.tutorId.googleMeetLink;
+        }
         obj.tutorMode = b.tutorId.mode;
         obj.tutorCity = b.tutorId.city;
         obj.tutorTimezone = b.tutorId.timezone;
@@ -1173,9 +1193,11 @@ router.get('/student/:studentId/bookings', async (req, res) => {
         if (directLink && !/^https?:\/\//i.test(directLink)) {
           directLink = `https://${directLink}`;
         }
-        obj.tutorGoogleMeetLink = directLink;
+        if (!(isDemoBooking && obj.status === 'pending')) {
+          obj.tutorGoogleMeetLink = directLink;
+        }
 
-        if (directLink && obj.subject !== 'Verification Demo Class') {
+        if (obj.status === 'confirmed' && directLink && obj.subject !== 'Verification Demo Class') {
           obj.meetingLink = directLink;
           if (obj.sessions && Array.isArray(obj.sessions)) {
             obj.sessions = obj.sessions.map(s => ({ ...s, meetingLink: directLink }));

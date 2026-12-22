@@ -118,6 +118,24 @@ const tutorSchema = new mongoose.Schema({
 }, { timestamps: true });
  
 tutorSchema.pre('save', function() {
+  const formatSubjectName = (subject) => String(subject || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map(word => word ? word.charAt(0).toUpperCase() + word.slice(1) : '')
+    .join(' ');
+
+  if (Array.isArray(this.subjectRates)) {
+    this.subjectRates = this.subjectRates
+      .map(sr => ({ subject: formatSubjectName(sr.subject), rate: Number(sr.rate) || 300 }))
+      .filter(sr => sr.subject);
+  }
+  if (Array.isArray(this.subjectRates) && this.subjectRates.length > 0) {
+    this.subjects = this.subjectRates.map(sr => sr.subject);
+  } else if (Array.isArray(this.subjects)) {
+    this.subjects = this.subjects.map(formatSubjectName).filter(Boolean);
+  }
+
   if (!this.referralCode) {
     const cleanName = (this.name || 'TUTOR').replace(/[^a-zA-Z]/g, '').slice(0, 5).toUpperCase();
     const randomNum = Math.floor(1000 + Math.random() * 9000);

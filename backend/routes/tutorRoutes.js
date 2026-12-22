@@ -8,6 +8,13 @@ const { generateMeetingLinkForBooking } = require('../utils/googleMeetService');
 const { rewardReferrerOnClassCompletion, refundWalletOnBookingCancel } = require('../utils/referralWalletHelper');
 const { SUPPORTED_CURRENCIES, convertInrToCurrency } = require('../utils/pricingService');
 
+const formatSubjectName = (subject) => String(subject || '')
+  .trim()
+  .replace(/\s+/g, ' ')
+  .split(' ')
+  .map(word => word ? word.charAt(0).toUpperCase() + word.slice(1) : '')
+  .join(' ');
+
 const SMTP_HOST = process.env.SMTP_HOST || 'smtp-relay.sendinblue.com';
 const SMTP_PORT = Number(process.env.SMTP_PORT) || 587;
 const SMTP_USER = (process.env.SMTP_USER || '').trim();
@@ -639,19 +646,12 @@ router.post('/:id/book', async (req, res) => {
       timing,
       utcTiming: utcTiming ? new Date(utcTiming) : undefined,
       subject,
+      planType: 'Free Demo Class',
       topicToLearn: (topicToLearn || '').trim(),
       studentId: studentId || "anonymous_student",
       studentName: studentName || "Anonymous",
       studentEmail,
       status: 'pending'
-    });
-    newBooking.meetingLink = await generateMeetingLinkForBooking({
-      tutor,
-      studentId,
-      subject,
-      timing,
-      utcTiming,
-      fallbackJitsiPrefix: `cuvasol-tutor-demo-${newBooking._id}`
     });
     await newBooking.save();
     console.log(`[Booking] Demo session saved for student: ${studentName} with status: pending`);
@@ -787,14 +787,6 @@ router.post('/:id/book-verification-demo', async (req, res) => {
       studentId: 'admin',
       studentName: 'Admin Verification',
       status: 'pending'
-    });
-    newBooking.meetingLink = await generateMeetingLinkForBooking({
-      tutor,
-      studentId: 'admin',
-      subject: 'Verification Demo Class',
-      timing,
-      utcTiming,
-      fallbackJitsiPrefix: `cuvasol-tutor-verification-${newBooking._id}`
     });
     await newBooking.save();
 
@@ -1181,11 +1173,20 @@ router.put('/booking/:bookingId/status', async (req, res) => {
     }
 
     // When confirmed, ensure booking uses tutor's personal Google Meet link if configured
-    if (status === 'confirmed' && booking.subject !== 'Verification Demo Class') {
+    if (status === 'confirmed') {
       try {
         const tutor = await Tutor.findById(booking.tutorId);
         if (tutor && tutor.googleMeetLink && tutor.googleMeetLink.trim()) {
           booking.meetingLink = tutor.googleMeetLink.trim();
+        } else if (!booking.meetingLink) {
+          booking.meetingLink = await generateMeetingLinkForBooking({
+            tutor,
+            studentId: booking.studentId,
+            subject: booking.subject,
+            timing: booking.timing,
+            utcTiming: booking.utcTiming,
+            fallbackJitsiPrefix: `cuvasol-tutor-demo-${booking._id}`
+          });
         }
       } catch (err) {
         console.warn('Could not sync tutor meet link on booking confirm:', err.message);
@@ -2504,10 +2505,14 @@ router.put('/:id/profile', async (req, res) => {
     
     // Update subjectRates / subjects
     if (subjectRates !== undefined) {
-      currentTutor.subjectRates = subjectRates;
-      currentTutor.subjects = subjectRates.map(sr => sr.subject);
-      if (subjectRates.length > 0) {
-        currentTutor.hourlyRate = Number(subjectRates[0].rate);
+      const normalizedSubjectRates = subjectRates.map(sr => ({
+        subject: formatSubjectName(sr.subject),
+        rate: Number(sr.rate) || 0
+      })).filter(sr => sr.subject);
+      currentTutor.subjectRates = normalizedSubjectRates;
+      currentTutor.subjects = normalizedSubjectRates.map(sr => sr.subject);
+      if (normalizedSubjectRates.length > 0) {
+        currentTutor.hourlyRate = Number(normalizedSubjectRates[0].rate);
       }
     } else {
       // Fallback for legacy requests
@@ -2515,17 +2520,18 @@ router.put('/:id/profile', async (req, res) => {
         const finalSubjects = subjects !== undefined 
           ? (Array.isArray(subjects) ? subjects : String(subjects).split(",").map(s => s.trim()).filter(Boolean))
           : currentTutor.subjects;
+        const normalizedSubjects = finalSubjects.map(formatSubjectName).filter(Boolean);
           
         const rate = hourlyRate !== undefined ? Number(hourlyRate) : currentTutor.hourlyRate;
         
-        currentTutor.subjectRates = finalSubjects.map(sub => {
+        currentTutor.subjectRates = normalizedSubjects.map(sub => {
           const existing = currentTutor.subjectRates.find(sr => sr.subject === sub);
           return {
             subject: sub,
             rate: existing ? existing.rate : rate
           };
         });
-        currentTutor.subjects = finalSubjects;
+        currentTutor.subjects = normalizedSubjects;
         if (hourlyRate !== undefined) currentTutor.hourlyRate = Number(hourlyRate);
       }
     }

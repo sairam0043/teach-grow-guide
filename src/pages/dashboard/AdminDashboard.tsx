@@ -79,6 +79,15 @@ const ALL_SUBJECTS = [
   "Other"
 ];
 
+const formatSubjectName = (sub: string): string => {
+  return sub
+    .trim()
+    .replace(/\s+/g, " ")
+    .split(" ")
+    .map(word => word ? word.charAt(0).toUpperCase() + word.slice(1) : "")
+    .join(" ");
+};
+
 const STUDENT_CLASS_OPTIONS = [
   "Class 1",
   "Class 2",
@@ -942,7 +951,7 @@ const AdminDashboard = () => {
         googleMeetLink: editGoogleMeetLink,
         mode: editMode,
         category: editCategory,
-        subjectRates: editSubjectRates,
+        subjectRates: editSubjectRates.map(sr => ({ ...sr, subject: formatSubjectName(sr.subject) })),
         classesTaught: editClassesTaught,
         boardsTaught: editBoardsTaught,
         languages: editLanguages,
@@ -2647,7 +2656,7 @@ const AdminDashboard = () => {
                               </div>
                             </TableCell>
                             <TableCell className="text-center">
-                              {['confirmed', 'pending'].includes(demo.status) ? (
+                              {demo.status === 'confirmed' ? (
                                 <Button
                                   size="sm"
                                   className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm flex items-center gap-1 mx-auto"
@@ -4521,21 +4530,30 @@ const AdminDashboard = () => {
                   <div className="space-y-2 mt-2">
                     {editSubjectRates.map((sr, idx) => (
                       <div key={idx} className="flex gap-2 items-center">
-                        <Select 
-                          value={sr.subject} 
-                          onValueChange={(val) => {
-                            setEditSubjectRates(prev => prev.map((item, i) => i === idx ? { ...item, subject: val } : item));
-                          }}
-                        >
-                          <SelectTrigger className="flex-1 bg-background text-sm">
-                            <SelectValue placeholder="Select Subject" />
-                          </SelectTrigger>
-                          <SelectContent className="max-h-[200px]">
-                            {ALL_SUBJECTS.map((sub) => (
-                              <SelectItem key={sub} value={sub}>{sub}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button type="button" variant="ghost" size="icon" className="h-8 w-7 p-0" disabled={idx === 0} onClick={() => setEditSubjectRates(prev => {
+                            const next = [...prev];
+                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                            return next;
+                          })}>
+                            <ChevronUp className="h-4 w-4" />
+                          </Button>
+                          <Button type="button" variant="ghost" size="icon" className="h-8 w-7 p-0" disabled={idx === editSubjectRates.length - 1} onClick={() => setEditSubjectRates(prev => {
+                            const next = [...prev];
+                            [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                            return next;
+                          })}>
+                            <ChevronDown className="h-4 w-4" />
+                          </Button>
+                        </div>
+                        <Input
+                          value={sr.subject.replace(/\s*\((Academic|Extracurricular)\)/i, "")}
+                          onChange={(e) => setEditSubjectRates(prev => prev.map((item, i) => i === idx ? { ...item, subject: e.target.value } : item))}
+                          onBlur={() => setEditSubjectRates(prev => prev.map((item, i) => i === idx ? { ...item, subject: formatSubjectName(item.subject) } : item))}
+                          className="flex-1 bg-background text-sm"
+                          placeholder="Subject name"
+                          aria-label={`Edit subject name ${idx + 1}`}
+                        />
 
                         <div className="flex items-center border rounded-lg bg-background px-3 w-32">
                           <span className="text-muted-foreground text-sm font-semibold">₹</span>

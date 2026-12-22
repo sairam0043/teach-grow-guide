@@ -449,6 +449,20 @@ router.post('/register', async (req, res) => {
         }
       } catch (err) { }
 
+      const formatSubjectName = (subject) => String(subject || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .split(' ')
+        .map(word => word ? word.charAt(0).toUpperCase() + word.slice(1) : '')
+        .join(' ');
+      parsedSubjects = parsedSubjects.map(formatSubjectName).filter(Boolean);
+      parsedSubjectRates = parsedSubjectRates
+        .map(sr => ({ subject: formatSubjectName(sr.subject), rate: Number(sr.rate) || 300 }))
+        .filter(sr => sr.subject);
+      if (parsedSubjectRates.length > 0) {
+        parsedSubjects = parsedSubjectRates.map(sr => sr.subject);
+      }
+
       if (parsedSubjectRates.length === 0 && parsedSubjects.length > 0) {
         parsedSubjectRates = parsedSubjects.map(sub => ({
           subject: sub,

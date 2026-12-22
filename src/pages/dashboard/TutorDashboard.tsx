@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Calendar, Users, Clock, DollarSign, BookOpen, AlertCircle, Save, CheckCircle, PlusCircle, Check, Video, Sparkles, Trash2, GraduationCap, Award, Settings, Briefcase, Gift, Copy, CreditCard, Eye, EyeOff, ShieldCheck, ShieldAlert, ArrowRight, MessageSquare, Image as ImageIcon, FileText, Camera, Upload, X, Loader2, ExternalLink, Languages, Play, UserCheck } from "lucide-react";
+import { Calendar, Users, Clock, DollarSign, BookOpen, AlertCircle, Save, CheckCircle, PlusCircle, Check, Video, Sparkles, Trash2, GraduationCap, Award, Settings, Briefcase, Gift, Copy, CreditCard, Eye, EyeOff, ShieldCheck, ShieldAlert, ArrowRight, MessageSquare, Image as ImageIcon, FileText, Camera, Upload, X, Loader2, ExternalLink, Languages, Play, UserCheck, ChevronUp, ChevronDown } from "lucide-react";
 import { canUserManageVideo, parseVideoUrl, GalleryVideo, GalleryImage } from "@/lib/videoHelper";
 import { CLASS_TAUGHT_OPTIONS, BOARD_TAUGHT_OPTIONS } from "@/pages/RegisterTutor";
 import { PREFERRED_LANGUAGE_OPTIONS } from "@/constants/languages";
@@ -71,6 +71,15 @@ const standardizeSubjectName = (sub: string): string => {
     .replace(/\s*\/\s*/g, "/")
     .replace(/\s+/g, " ")
     .trim();
+};
+
+const formatSubjectName = (sub: string): string => {
+  return sub
+    .trim()
+    .replace(/\s+/g, " ")
+    .split(" ")
+    .map(word => word ? word.charAt(0).toUpperCase() + word.slice(1) : "")
+    .join(" ");
 };
 
 const parseSessionStringToDate = (dateStr: string, timeStr: string): Date | null => {
@@ -938,7 +947,7 @@ const TutorDashboard = () => {
         googleMapsUrl: profileData.googleMapsUrl,
         googleMeetLink: profileData.googleMeetLink,
         mode: profileData.mode,
-        subjectRates,
+        subjectRates: subjectRates.map(sr => ({ ...sr, subject: formatSubjectName(sr.subject) })),
         classesTaught: selectedClasses,
         boardsTaught: selectedBoards,
         languages: selectedLanguages,
@@ -3223,9 +3232,35 @@ const TutorDashboard = () => {
                           <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">
                             {subjectRates.map((sr, sIdx) => (
                               <div key={sIdx} className="flex items-center justify-between gap-4 bg-background p-3 rounded-lg border shadow-sm transition-all hover:border-primary/20">
-                                <span className="text-sm font-bold text-foreground truncate max-w-[200px]">
-                                  {sr.subject.replace(/\s*\((Academic|Extracurricular)\)/i, "")}
-                                </span>
+                                <div className="flex items-center gap-1 min-w-0 flex-1">
+                                  <div className="flex flex-col shrink-0">
+                                    <Button type="button" variant="ghost" size="icon" className="h-5 w-6 p-0" disabled={sIdx === 0} onClick={() => setSubjectRates(prev => {
+                                      const next = [...prev];
+                                      [next[sIdx - 1], next[sIdx]] = [next[sIdx], next[sIdx - 1]];
+                                      return next;
+                                    })}>
+                                      <ChevronUp className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button type="button" variant="ghost" size="icon" className="h-5 w-6 p-0" disabled={sIdx === subjectRates.length - 1} onClick={() => setSubjectRates(prev => {
+                                      const next = [...prev];
+                                      [next[sIdx], next[sIdx + 1]] = [next[sIdx + 1], next[sIdx]];
+                                      return next;
+                                    })}>
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </div>
+                                  <Input
+                                    value={sr.subject.replace(/\s*\((Academic|Extracurricular)\)/i, "")}
+                                    onChange={(e) => setSubjectRates(prev => prev.map((item, idx) => idx === sIdx
+                                      ? { ...item, subject: e.target.value }
+                                      : item))}
+                                    onBlur={() => setSubjectRates(prev => prev.map((item, idx) => idx === sIdx
+                                      ? { ...item, subject: formatSubjectName(item.subject) }
+                                      : item))}
+                                    className="h-8 text-sm font-bold min-w-0"
+                                    aria-label={`Edit subject name ${sIdx + 1}`}
+                                  />
+                                </div>
                                 <div className="flex items-center gap-3 shrink-0">
                                   <div className="flex items-center gap-1">
                                     <span className="text-xs text-muted-foreground font-semibold">₹</span>
@@ -3353,8 +3388,8 @@ const TutorDashboard = () => {
                                 return;
                               }
                               const subjectName = customSubjectInput
-                                ? `${newSubjectName.trim()} (${newSubjectCategory})`
-                                : newSubjectName.trim();
+                                ? `${formatSubjectName(newSubjectName)} (${newSubjectCategory})`
+                                : formatSubjectName(newSubjectName);
 
                               const stdNew = standardizeSubjectName(subjectName);
                               if (subjectRates.some(sr => standardizeSubjectName(sr.subject) === stdNew)) {
