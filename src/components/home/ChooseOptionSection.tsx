@@ -105,7 +105,25 @@ export default function ChooseOptionSection() {
                   </Link>
                 )}
                 {item.id === "consultation" && (
-                  <WhatsAppConsultationButton className="rounded-full px-6 py-2.5" />
+                  <WhatsAppConsultationButton
+                    className="rounded-full px-6 py-2.5"
+                    label="WhatsApp Chat"
+                    message="Hi, I would like to schedule a free 20-minute consultation with a Cuvasol academic advisor. Please share the available slots."
+                  />
+                )}
+                {item.id === "demo" && (
+                  <WhatsAppConsultationButton
+                    className="rounded-full px-6 py-2.5"
+                    label="WhatsApp Chat"
+                    message="Hi, I am interested in booking a 60-minute trial lesson with a Cuvasol tutor. Please help me choose a subject and schedule."
+                  />
+                )}
+                {item.id === "contact" && (
+                  <WhatsAppConsultationButton
+                    className="rounded-full px-6 py-2.5"
+                    label="WhatsApp Chat"
+                    message="Hi, I have a question about Cuvasol tutoring and the available subjects. Please assist me."
+                  />
                 )}
               </div>
             </motion.div>
