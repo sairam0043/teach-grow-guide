@@ -116,6 +116,14 @@ const batchSchema = new mongoose.Schema({
     enum: ['draft', 'published', 'active', 'completed', 'cancelled'],
     default: 'published'
   },
+  approvalStatus: {
+    type: String,
+    enum: ['pending', 'approved', 'rejected'],
+    default: 'approved'
+  },
+  approvalReason: { type: String, default: '' },
+  approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  approvedAt: { type: Date },
   isEnabled: { type: Boolean, default: true },
   isMonthlyFeeEnabled: { type: Boolean, default: true },
   isDiscountedFeeEnabled: { type: Boolean, default: true },

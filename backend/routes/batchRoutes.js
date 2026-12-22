@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 const Razorpay = require('razorpay');
 const Batch = require('../schemas/batchSchema');
 const BatchPayment = require('../schemas/batchPaymentSchema');
@@ -9,6 +10,31 @@ const Attendance = require('../schemas/attendanceSchema');
 const Tutor = require('../schemas/tutorSchema');
 const User = require('../schemas/userSchema');
 const { sendEmail } = require('../utils/emailService');
+const JWT_SECRET = process.env.JWT_SECRET || 'teachgrow_jwt_secret_key';
+
+const requireBatchUser = (roles) => (req, res, next) => {
+  const authorization = req.headers.authorization || '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+  if (!token) {
+    return res.status(401).json({ message: 'Authentication is required' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (
+      !decoded ||
+      typeof decoded === 'string' ||
+      !decoded.userId ||
+      !roles.includes(decoded.role)
+    ) {
+      return res.status(403).json({ message: 'You are not allowed to perform this action' });
+    }
+    req.batchUser = decoded;
+    return next();
+  } catch (err) {
+    return res.status(401).json({ message: 'Invalid or expired authentication token' });
+  }
+};
 
 const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const isValidWeeklySchedule = schedule => {
@@ -49,7 +75,12 @@ if (isRazorpayConfigured) {
 // -------------------------------------------------------------
 // 1. PUBLIC: GET ALL BATCHES (with filtering)
 // -------------------------------------------------------------
-router.get('/', async (req, res) => {
+router.get('/', (req, res, next) => {
+  if (req.query.status === 'all') {
+    return requireBatchUser(['admin'])(req, res, next);
+  }
+  return next();
+}, async (req, res) => {
   try {
     const {
       standard,
@@ -68,6 +99,12 @@ router.get('/', async (req, res) => {
     if (status && status !== 'all') {
       const statuses = status.split(',').map(s => s.trim());
       query.status = { $in: statuses };
+      query.$and = [{
+        $or: [
+          { approvalStatus: 'approved' },
+          { approvalStatus: { $exists: false } }
+        ]
+      }];
     }
     if (includeDisabled !== 'true') query.isEnabled = { $ne: false };
 
@@ -121,6 +158,9 @@ router.get('/:id', async (req, res) => {
     if (!batch) {
       return res.status(404).json({ message: 'Batch not found' });
     }
+    if (batch.approvalStatus && batch.approvalStatus !== 'approved') {
+      return res.status(404).json({ message: 'Batch not found' });
+    }
 
     res.json(batch);
   } catch (err) {
@@ -132,7 +172,7 @@ router.get('/:id', async (req, res) => {
 // -------------------------------------------------------------
 // 3. ADMIN: CREATE NEW BATCH
 // -------------------------------------------------------------
-router.post('/', async (req, res) => {
+router.post('/', requireBatchUser(['admin', 'tutor']), async (req, res) => {
   try {
     const {
       title,
@@ -158,6 +198,7 @@ router.post('/', async (req, res) => {
       status = 'published'
     } = req.body;
 
+    const isTutorSubmission = req.batchUser.role === 'tutor';
     if (!title || !standard || !board || !subject) {
       return res.status(400).json({ message: 'Title, Standard, Board, and Subject are required.' });
     }
@@ -184,7 +225,22 @@ router.post('/', async (req, res) => {
       tutorPhoto: ''
     };
 
-    if (tutorId && mongoose.Types.ObjectId.isValid(tutorId)) {
+    if (isTutorSubmission) {
+      const tutor = await Tutor.findOne({ userId: req.batchUser.userId });
+      if (!tutor) {
+        return res.status(403).json({ message: 'A tutor profile is required to submit a group class.' });
+      }
+      tutorData = {
+        tutorId: tutor._id,
+        tutorName: tutor.name || 'Tutor',
+        tutorEmail: '',
+        tutorPhone: '',
+        tutorPhoto: tutor.photo || ''
+      };
+      if (!meetingLink && tutor.googleMeetLink) {
+        req.body.meetingLink = tutor.googleMeetLink;
+      }
+    } else if (tutorId && mongoose.Types.ObjectId.isValid(tutorId)) {
       const tutor = await Tutor.findById(tutorId);
       if (tutor) {
         tutorData = {
@@ -254,21 +310,25 @@ router.post('/', async (req, res) => {
         timezone: slot.timezone || 'Asia/Kolkata'
       })),
       meetingLink: req.body.meetingLink || meetingLink || '',
-      status,
-      isEnabled,
+      status: isTutorSubmission ? 'draft' : status,
+      approvalStatus: isTutorSubmission ? 'pending' : 'approved',
+      isEnabled: isTutorSubmission ? false : isEnabled,
       isTutorEnabled,
       isMonthlyFeeEnabled,
       isDiscountedFeeEnabled,
       isMinStudentsEnabled,
       isMaxStudentsEnabled,
       startDate: startDate ? new Date(startDate) : new Date(),
-      sessions: generatedSessions
+      sessions: generatedSessions,
+      createdBy: req.batchUser.userId
     });
 
     await newBatch.save();
 
     res.status(201).json({
-      message: 'Group Batch created successfully!',
+      message: isTutorSubmission
+        ? 'Group class submitted for admin approval.'
+        : 'Group Batch created successfully!',
       batch: newBatch
     });
   } catch (err) {
@@ -280,7 +340,7 @@ router.post('/', async (req, res) => {
 // -------------------------------------------------------------
 // 4. ADMIN: UPDATE BATCH
 // -------------------------------------------------------------
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireBatchUser(['admin']), async (req, res) => {
   try {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -371,10 +431,44 @@ router.put('/:id', async (req, res) => {
   }
 });
 
+router.put('/:id/approval', requireBatchUser(['admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { approvalStatus, approvalReason = '' } = req.body;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid Batch ID' });
+    }
+    if (!['approved', 'rejected'].includes(approvalStatus)) {
+      return res.status(400).json({ message: 'Approval status must be approved or rejected.' });
+    }
+
+    const batch = await Batch.findById(id);
+    if (!batch) {
+      return res.status(404).json({ message: 'Batch not found' });
+    }
+    if (batch.approvalStatus !== 'pending') {
+      return res.status(409).json({ message: 'Only pending group class submissions can be reviewed.' });
+    }
+
+    batch.approvalStatus = approvalStatus;
+    batch.approvalReason = approvalStatus === 'rejected' ? String(approvalReason).trim() : '';
+    batch.approvedBy = req.batchUser.userId;
+    batch.approvedAt = new Date();
+    batch.status = approvalStatus === 'approved' ? 'published' : 'draft';
+    batch.isEnabled = approvalStatus === 'approved';
+    await batch.save();
+
+    return res.json({ message: `Group class ${approvalStatus}.`, batch });
+  } catch (err) {
+    console.error('[BatchRoutes] Error reviewing group class:', err);
+    return res.status(500).json({ message: 'Failed to review group class', error: err.message });
+  }
+});
+
 // -------------------------------------------------------------
 // 5. ADMIN: DELETE BATCH
 // -------------------------------------------------------------
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireBatchUser(['admin']), async (req, res) => {
   try {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -1121,9 +1215,18 @@ router.get('/student/:studentId', async (req, res) => {
 // -------------------------------------------------------------
 // 18. TUTOR: GET ASSIGNED BATCHES FOR A TUTOR
 // -------------------------------------------------------------
-router.get('/tutor/:tutorId', async (req, res) => {
+router.get('/tutor/:tutorId', requireBatchUser(['admin', 'tutor']), async (req, res) => {
   try {
     const { tutorId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(tutorId)) {
+      return res.status(400).json({ message: 'Invalid Tutor ID' });
+    }
+    if (req.batchUser.role === 'tutor') {
+      const tutor = await Tutor.findOne({ _id: tutorId, userId: req.batchUser.userId }).select('_id');
+      if (!tutor) {
+        return res.status(403).json({ message: 'You can only view your own group classes.' });
+      }
+    }
 
     // Find batches where tutorId matches
     const batches = await Batch.find({ tutorId })

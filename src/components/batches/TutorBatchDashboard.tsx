@@ -22,21 +22,42 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/sonner";
 import API_URL from "@/config/api";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface TutorBatchDashboardProps {
   tutorId: string;
   tutorName: string;
 }
 
+const WEEK_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
 export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
   tutorId,
   tutorName
 }) => {
+  const { session } = useAuth();
+  const authToken = (session as { token?: string } | null)?.token;
+  const authConfig = authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : {};
   const [batches, setBatches] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isCreatingBatch, setIsCreatingBatch] = useState(false);
+  const [newBatch, setNewBatch] = useState({
+    title: "",
+    standard: "Class 10",
+    board: "CBSE",
+    subject: "",
+    description: "",
+    monthlyFee: 1499,
+    schedule: [
+      { dayOfWeek: "Tuesday", startTime: "18:00" },
+      { dayOfWeek: "Thursday", startTime: "18:00" }
+    ]
+  });
 
   // Attendance Dialog State
   const [attendanceBatch, setAttendanceBatch] = useState<any | null>(null);
@@ -56,7 +77,7 @@ export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
     if (!tutorId) return;
     try {
       setLoading(true);
-      const res = await axios.get(`${API_URL}/batches/tutor/${tutorId}`);
+      const res = await axios.get(`${API_URL}/batches/tutor/${tutorId}`, authConfig);
       setBatches(Array.isArray(res.data) ? res.data : []);
     } catch (err: any) {
       console.error("Error fetching tutor batches:", err);
@@ -68,7 +89,61 @@ export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
 
   useEffect(() => {
     fetchTutorBatches();
-  }, [tutorId]);
+  }, [tutorId, authToken]);
+
+  const handleCreateBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const uniqueSlots = new Set(newBatch.schedule.map(slot => `${slot.dayOfWeek}-${slot.startTime}`));
+    if (newBatch.schedule.length < 2 || uniqueSlots.size !== newBatch.schedule.length) {
+      toast.error("Add at least two different weekly class times.");
+      return;
+    }
+
+    const schedule = newBatch.schedule.map(slot => {
+      const [hours, minutes] = slot.startTime.split(":").map(Number);
+      const endMinutes = (hours * 60 + minutes + 60) % (24 * 60);
+      return {
+        ...slot,
+        endTime: `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`,
+        timezone: "Asia/Kolkata"
+      };
+    });
+
+    setIsCreatingBatch(true);
+    try {
+      await axios.post(`${API_URL}/batches`, {
+        title: newBatch.title.trim(),
+        standard: newBatch.standard,
+        board: newBatch.board,
+        subject: newBatch.subject.trim(),
+        description: newBatch.description.trim(),
+        pricing: { monthlyFee: Number(newBatch.monthlyFee), currency: "INR" },
+        schedule
+      }, authConfig);
+      toast.success("Group class submitted. It will appear to students after admin approval.");
+      setIsCreateOpen(false);
+      setNewBatch({
+        title: "",
+        standard: "Class 10",
+        board: "CBSE",
+        subject: "",
+        description: "",
+        monthlyFee: 1499,
+        schedule: [
+          { dayOfWeek: "Tuesday", startTime: "18:00" },
+          { dayOfWeek: "Thursday", startTime: "18:00" }
+        ]
+      });
+      await fetchTutorBatches();
+    } catch (err: unknown) {
+      const message = axios.isAxiosError<{ message?: string }>(err)
+        ? err.response?.data?.message
+        : undefined;
+      toast.error(message || "Failed to submit group class");
+    } finally {
+      setIsCreatingBatch(false);
+    }
+  };
 
   const openAttendance = (batch: any) => {
     setAttendanceBatch(batch);
@@ -184,9 +259,14 @@ export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
                 Lead small group interactive sessions (3–5 students) according to each batch's weekly schedule (60 minutes per class).
               </CardDescription>
             </div>
-            <Button variant="outline" size="sm" onClick={fetchTutorBatches} className="gap-1 h-9">
-              <RefreshCw className="h-3.5 w-3.5" /> Refresh
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={() => setIsCreateOpen(true)} className="gap-1 h-9 bg-purple-600 hover:bg-purple-700">
+                <PlusCircle className="h-3.5 w-3.5" /> Create Group Class
+              </Button>
+              <Button variant="outline" size="sm" onClick={fetchTutorBatches} className="gap-1 h-9">
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh
+              </Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="p-6">
@@ -212,16 +292,22 @@ export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
                           <Badge variant="outline" className="font-bold text-xs bg-purple-50 text-purple-700 border-purple-200">
                             {batch.standard} • {batch.board}
                           </Badge>
-                          <Badge className="bg-emerald-600 text-white text-[10px] font-bold">
-                            {activeStudents.length} / {batch.maxStudents} Students
-                          </Badge>
+                          {batch.approvalStatus === "pending" ? (
+                            <Badge className="bg-amber-500 text-white text-[10px] font-bold">Awaiting admin approval</Badge>
+                          ) : batch.approvalStatus === "rejected" ? (
+                            <Badge variant="destructive" className="text-[10px] font-bold">Rejected</Badge>
+                          ) : (
+                            <Badge className="bg-emerald-600 text-white text-[10px] font-bold">
+                              {activeStudents.length} / {batch.maxStudents} Students
+                            </Badge>
+                          )}
                         </div>
                         <p className="text-xs text-muted-foreground mt-1">
                           Subject: <strong className="text-foreground">{batch.subject}</strong>
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      {batch.approvalStatus !== "pending" && batch.approvalStatus !== "rejected" && <div className="flex items-center gap-2">
                         {batch.meetingLink ? (
                           <Button asChild size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-1.5 shadow-md">
                             <a href={batch.meetingLink} target="_blank" rel="noopener noreferrer">
@@ -233,10 +319,18 @@ export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
                             No meeting link set
                           </Badge>
                         )}
-                      </div>
+                      </div>}
                     </div>
 
-                    {/* Schedule & Action Row */}
+                    {batch.approvalStatus === "pending" ? (
+                      <p className="text-sm text-amber-700 dark:text-amber-300">
+                        Your submission is under review and will be listed to students once approved by an administrator.
+                      </p>
+                    ) : batch.approvalStatus === "rejected" ? (
+                      <p className="text-sm text-destructive">
+                        This group class was not approved. {batch.approvalReason || "Please contact the platform administrator for details."}
+                      </p>
+                    ) : (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                       {/* Weekly Schedule */}
                       <div className="p-3.5 bg-secondary/15 rounded-xl border space-y-1.5 md:col-span-1">
@@ -291,6 +385,7 @@ export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
                         )}
                       </div>
                     </div>
+                    )}
                   </div>
                 );
               })}
@@ -298,6 +393,169 @@ export const TutorBatchDashboard: React.FC<TutorBatchDashboardProps> = ({
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Create a Group Class</DialogTitle>
+            <DialogDescription>
+              Submit your class details for admin review. Students can discover and enroll only after approval.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateBatch} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="tutor-batch-title">Class title</Label>
+              <Input
+                id="tutor-batch-title"
+                required
+                value={newBatch.title}
+                onChange={e => setNewBatch({ ...newBatch, title: e.target.value })}
+                placeholder="e.g. Class 10 Mathematics - Algebra"
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="tutor-batch-standard">Class / grade</Label>
+                <select
+                  id="tutor-batch-standard"
+                  value={newBatch.standard}
+                  onChange={e => setNewBatch({ ...newBatch, standard: e.target.value })}
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                >
+                  {["Class 8", "Class 9", "Class 10", "Class 11", "Class 12"].map(standard => (
+                    <option key={standard} value={standard}>{standard}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="tutor-batch-board">Board</Label>
+                <select
+                  id="tutor-batch-board"
+                  value={newBatch.board}
+                  onChange={e => setNewBatch({ ...newBatch, board: e.target.value })}
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                >
+                  {["CBSE", "ICSE / ISC", "State Board", "IGCSE / Cambridge", "IB", "Other"].map(board => (
+                    <option key={board} value={board}>{board}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="tutor-batch-subject">Subject</Label>
+                <Input
+                  id="tutor-batch-subject"
+                  required
+                  value={newBatch.subject}
+                  onChange={e => setNewBatch({ ...newBatch, subject: e.target.value })}
+                  placeholder="Mathematics"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="tutor-batch-fee">Monthly fee (INR)</Label>
+                <Input
+                  id="tutor-batch-fee"
+                  type="number"
+                  min="1"
+                  required
+                  value={newBatch.monthlyFee}
+                  onChange={e => setNewBatch({ ...newBatch, monthlyFee: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="tutor-batch-description">Class description</Label>
+              <Textarea
+                id="tutor-batch-description"
+                rows={3}
+                value={newBatch.description}
+                onChange={e => setNewBatch({ ...newBatch, description: e.target.value })}
+                placeholder="Topics, learning goals, and class expectations"
+              />
+            </div>
+            <div className="space-y-3 rounded-lg border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <Label>Weekly schedule</Label>
+                  <p className="text-xs text-muted-foreground">At least 2 weekly classes, 60 minutes each.</p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const dayOfWeek = WEEK_DAYS.find(day => !newBatch.schedule.some(slot => slot.dayOfWeek === day)) || "Monday";
+                    setNewBatch({
+                      ...newBatch,
+                      schedule: [...newBatch.schedule, { dayOfWeek, startTime: "18:00" }]
+                    });
+                  }}
+                >
+                  <PlusCircle className="mr-1 h-4 w-4" /> Add day
+                </Button>
+              </div>
+              {newBatch.schedule.map((slot, index) => (
+                <div key={index} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor={`tutor-batch-day-${index}`}>Day</Label>
+                    <select
+                      id={`tutor-batch-day-${index}`}
+                      value={slot.dayOfWeek}
+                      onChange={e => setNewBatch({
+                        ...newBatch,
+                        schedule: newBatch.schedule.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, dayOfWeek: e.target.value } : item
+                        )
+                      })}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    >
+                      {WEEK_DAYS.map(day => <option key={day} value={day}>{day}</option>)}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor={`tutor-batch-time-${index}`}>Start time</Label>
+                    <Input
+                      id={`tutor-batch-time-${index}`}
+                      type="time"
+                      required
+                      value={slot.startTime}
+                      onChange={e => setNewBatch({
+                        ...newBatch,
+                        schedule: newBatch.schedule.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, startTime: e.target.value } : item
+                        )
+                      })}
+                    />
+                  </div>
+                  {newBatch.schedule.length > 2 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Remove weekly class ${index + 1}`}
+                      onClick={() => setNewBatch({
+                        ...newBatch,
+                        schedule: newBatch.schedule.filter((_, itemIndex) => itemIndex !== index)
+                      })}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsCreateOpen(false)} disabled={isCreatingBatch}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isCreatingBatch}>
+                {isCreatingBatch ? "Submitting..." : "Submit for approval"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* ATTENDANCE MODAL */}
       <Dialog open={isAttendanceOpen} onOpenChange={setIsAttendanceOpen}>
