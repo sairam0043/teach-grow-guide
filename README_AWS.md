@@ -493,8 +493,8 @@ In production, all sensitive credentials reside inside **AWS Secrets Manager** (
 
 ```json
 {
-  "MONGO_URI": "mongodb://dbadmin:SecurePassword123@docdb-cluster.cluster-xxxx.ap-south-1.docdb.amazonaws.com:27017/teachgrow?tls=true&replicaSet=rs0&readPreference=secondaryPreferred&retryWrites=false",
-  "JWT_SECRET": "c983fb08173618491028374619a8bc47e62d109f",
+  "MONGO_URI": "mongodb://<db-user>:<db-password>@docdb-cluster.cluster-xxxx.ap-south-1.docdb.amazonaws.com:27017/teachgrow?tls=true&replicaSet=rs0&readPreference=secondaryPreferred&retryWrites=false",
+  "JWT_SECRET": "<generate: openssl rand -base64 48>",
   "COGNITO_USER_POOL_ID": "ap-south-1_xxxxxxxxx",
   "COGNITO_CLIENT_ID": "xxxxxxxxxxxxxxxxxxxxxxxxxx",
   "RAZORPAY_KEY_ID": "rzp_live_xxxxxxxxxxxxxx",

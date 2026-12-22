@@ -1,3 +1,8 @@
+// Script to create or update the HR account.
+// Never write an email or password into this file. Pass them via
+// HR_EMAIL / HR_PASSWORD in backend/.env, or as arguments:
+//   node backend/scripts/createHRAccount.js <email> <password>
+// This repository is public: anything committed is readable by anyone, forever.
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 const mongoose = require('mongoose');
 const User = require('../schemas/userSchema');
@@ -48,7 +53,6 @@ mongoose.connect(MONGO_URI)
 
       console.log('--- HR ACCOUNT CREDENTIALS ---');
       console.log('Email:', user.email);
-      console.log('Password:', rawPassword);
       console.log('Role:', user.role);
       console.log('Dashboard:', '/dashboard/hr');
       console.log('------------------------------');
